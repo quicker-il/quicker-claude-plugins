@@ -23,7 +23,7 @@ import os
 from collections import Counter
 
 sys.path.insert(0, os.path.dirname(__file__))
-from docxlib import Docx, collect, para_text, paragraph_drawings, is_tag_line  # noqa: E402
+from docxlib import Docx, collect, para_text, paragraph_drawings, is_tag_line, NS  # noqa: E402
 import numlib  # noqa: E402
 
 FILTERS = {"date", "currency", "fixed", "list", "includes", "isEmpty", "stripTag", "html", "lower",
@@ -308,6 +308,8 @@ class Lint:
             if "{{" in text or "}}" in text:
                 self.add("error", "double-brace", where, text[:80], "double braces - Quicker uses single { }")
             self.check_alt(pi, where, stack)
+            self.check_blank_lines(pi, text, stack)
+            self.check_wrappers(pi, text, stack)
             for m in re.finditer(r"\{([^{}]*)\}", text):
                 tag = m.group(0)
                 inner = m.group(1).strip()
@@ -413,6 +415,7 @@ class Lint:
                                      "paragraph (a condition goes on the heading, not here)")
         for fr in stack:
             self.add("error", "unclosed", fr["where"], fr["tag"], "opened and never closed")
+        self.check_blank_lines(None, "", [])
         self.check_numbering(doc, paras)
         self.check_options()
         unk = {m.group(1) for i in self.issues if i["code"] == "unknown-variable"
@@ -425,6 +428,82 @@ class Lint:
                      "template belongs to (whoami, list_custom_form_templates) before fixing tags or adding fields (match_form.py in the form skill finds the right form); "
                      "fixes that use this form's conditions would be wrong for the template's own form")
         return self.issues
+
+    def check_blank_lines(self, pi, text, stack):
+        """Lines that print empty: runs of empty paragraphs the template carries, and a paragraph that holds
+        only value tags (nothing else) printed without a condition on them - an empty line whenever the
+        field is empty. Call with pi=None at the end to flush a run."""
+        run = getattr(self, "_blank", [])
+        blank = (pi is not None and not pi.table and not pi.textbox and pi.part == "word/document.xml"
+                 and not text.strip() and not paragraph_drawings(pi.el)
+                 and pi.el.find("w:pPr/w:numPr", NS) is None and pi.el.find("w:pPr/w:sectPr", NS) is None)
+        if blank:
+            run.append(pi.id)
+        else:
+            if len(run) >= 2:
+                self.add("warning", "blank-run", run[0], f"{len(run)} empty paragraphs ({run[0]}..{run[-1]})",
+                         f"{len(run)} empty lines in a row - every one prints in every report. apply_plan op "
+                         "{\"op\": \"tidy_blanks\"} keeps one")
+                self._tidy = True
+            run = []
+        self._blank = run
+        if pi is None or pi.table or re.search(r"\{\s*[#/^]", text):
+            return
+        tags = re.findall(r"\{([^{}]*)\}", text)
+        if not tags or re.sub(r"\{[^{}]*\}", "", text).strip(" 	.,:;-‏‎"):
+            return
+        names = []
+        for t in tags:
+            m = re.match(r"\s*p\.ad\.(\w+)\s*(\|.*)?$", t)
+            if not m:
+                return                      # loop field, ternary, project field... - not a plain form value
+            names.append(m.group(1))
+        names = list(dict.fromkeys(names))
+        if any(re.search(r"\b%s\b" % re.escape(n), fr["expr"]) for fr in stack for n in names):
+            return                          # already under a condition on that field
+        conds = []
+        for n in names:
+            f = self.top_fields.get(n)
+            if f is None:
+                return
+            conds.append(f"!(p.ad.{n} | isEmpty)" if f.get("kind") in ("image", "images") else f"p.ad.{n}")
+        cond = " || ".join(conds)
+        self.add("warning", "value-only-line", pi.id, text.strip()[:80],
+                 "a line that holds only " + ("this value" if len(names) == 1 else "these values") +
+                 ", printed without a condition - an empty line in every report where it is empty. "
+                 f"Wrap the paragraph: {{#{cond}}} ... {{/{cond}}} (--fix-ops writes it)")
+        self.fixes.append({"op": "wrap_block", "from": pi.id, "to": pi.id, "open": "{#" + cond + "}",
+                           "close": "{/" + cond + "}", "loop": False,
+                           "note": "שורה שמדפיסה רק ערך - נעלמת כשהוא ריק"})
+
+    WRAP_RE = re.compile(r'((?:,\s*)[^\s{}:,()"]+\s*)?(["(])\{\s*(p(?:\.ad)?\.(\w+))\s*\}([")])')
+
+    def check_wrappers(self, pi, text, stack):
+        """Fixed quotes / parentheses around an optional value: ', שכונת "{p.neighborhood}"' prints
+        ', שכונת ""' and '({p.ad.source})' prints '()' whenever the field is empty. --fix-ops moves the
+        wrapper into a ternary value tag (safe in numbered paragraphs and table cells too)."""
+        for m in self.WRAP_RE.finditer(text):
+            name, path = m.group(4), m.group(3)
+            pre = text[:m.start()]
+            if any(re.search(r"\b%s\b" % re.escape(name), fr["expr"]) for fr in stack) or \
+                    len(re.findall(r"\{\s*#[^{}]*\b%s\b" % re.escape(name), pre)) > \
+                    len(re.findall(r"\{\s*/[^{}]*\b%s\b" % re.escape(name), pre)):
+                continue                    # already under a condition on that field
+            if path.startswith("p.ad.") and (self.top_fields.get(name) or {}).get("default"):
+                continue                    # the form fills a default
+            q1, q2 = m.group(2), m.group(5)
+            if (q1, q2) not in (('"', '"'), ("(", ")")):
+                continue
+            lead = m.group(1) or ""
+            if q1 == '"' and not lead:
+                continue                    # 'שכונת "{x}"' on a line of its own: wrap the line (value-only logic)
+            esc = lambda t: t.replace("\\", "\\\\").replace("'", "\'")  # noqa: E731
+            tern = "{" + f"{path} ? '{esc(lead + q1)}' + {path} + '{esc(q2)}' : ''" + "}"
+            self.add("info", "empty-wrapper", pi.id, m.group(0).strip()[:60],
+                     f"prints '{lead}{q1}{q2}' when {path} is empty - the wrapper goes inside a ternary: {tern} "
+                     "(--fix-ops writes it)")
+            self.fixes.append({"op": "replace", "p": pi.id, "find": m.group(0), "with": tern,
+                               "note": f"בלי {q1}{q2} ריקים כש-{name} ריק"})
 
     def check_numbering(self, doc, paras):
         """Sub-items numbered by a list of their own: their 'N.' never follows the heading above them."""
@@ -638,7 +717,8 @@ def main():
         print("fix ops: NONE - foreign-form: confirm the template's organization and form first")
         fix_out = None
     if fix_out:
-        json.dump({"summary": "תיקונים אוטומטיים מה-linter", "ops": lint.fixes + [{"op": "reanchor"}]},
+        json.dump({"summary": "תיקונים אוטומטיים מה-linter",
+                   "ops": lint.fixes + [{"op": "reanchor"}] + ([{"op": "tidy_blanks"}] if getattr(lint, "_tidy", False) else [])},
                   open(fix_out, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
         print(f"fix ops: {len(lint.fixes)} -> {fix_out} (apply with apply_plan.py on this template)")
     sys.exit(1 if cnt.get("error") else 0)

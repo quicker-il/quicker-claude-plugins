@@ -201,7 +201,7 @@ def from_full(form):
             "full_path": ".".join([g["name"] for g in stack] + [name]) if stack else path,
             "options": f.get("values") or [], "suffix": f.get("suffix"), "limit": f.get("limit"),
             "if_raw": f.get("if"), "if_tpl": cond, "if_needs_review": review,
-            "group_if_tpl": inherited_if, "tag": tag,
+            "group_if_tpl": inherited_if, "tag": tag, "default": f.get("defaultValue"),
         })
 
     def walk(items, section, sub, stack, inherited_if):

@@ -13,6 +13,8 @@ python3 "$ROOT/tests/make_fixture_docx.py" "$W/template.docx"
 python3 "$ROOT/tests/test_apply.py" "$W/cat/catalog.json"
 # sub-items numbered by their own list (10.4 -> 12): numlib, lint detached-sublist, relink_sublist
 python3 "$ROOT/tests/test_numbering.py" "$W/cat/catalog.json"
+# empty lines a template prints: blank-run, value-only-line, empty-wrapper, tidy_blanks, real_check defaults
+python3 "$ROOT/tests/test_blank_lines.py" "$W/cat/catalog.json" "$W/blank"
 # form logic <-> template logic: lint checks, --fix-ops, template_fields.py
 python3 "$ROOT/tests/test_form_logic.py" "$W/logic"
 # quicker-appraisal-qa: blocking findings, hidden values, empty printed fields, 9.1, clean project

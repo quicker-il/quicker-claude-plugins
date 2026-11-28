@@ -19,7 +19,9 @@ Per project and engine it reports:
     up): every `== 'option'` branch on such a field misses
   - labels left hanging with no value ("גוש: ." / "מספר כניסות:") - data that is missing for this
     project; when the same label hangs in most projects, the line needs a condition
-  - empty paragraphs in the output
+  - empty paragraphs in the output, and numbered sections that print only their heading
+Defaults: a field the project has no value for prints the form's defaultValue (as Quicker does - seen in a
+real report: "לכבוד" printed the default bank for a project that never set it).
 Images: the API returns the form data without images (Quicker loads them from Drive at render time), so
 every image field gets ONE image - the case that breaks `.length` and `[0]`.
 
@@ -60,6 +62,9 @@ def build_data(ad, project, catalog):
     ad = json.loads(json.dumps(ad))
     img = {"_type": "image", "path": SAMPLE_IMG, "width": 590, "height": 435}
     images = []
+    for f in catalog["fields"]:            # Quicker prints a field's default value when the project has none
+        if not f.get("loop") and f.get("default") not in (None, "") and ad.get(f["name"]) is None:
+            ad[f["name"]] = f["default"]
     for f in catalog["fields"]:
         if f.get("kind") in ("image", "images") and not f.get("loop"):
             ad[f["name"]] = dict(img)
@@ -92,6 +97,34 @@ def paragraphs(docx_path):
     from lxml import etree
     root = etree.fromstring(zipfile.ZipFile(docx_path).read("word/document.xml"))
     return ["".join(t.text or "" for t in p.iter(W + "t")) for p in root.iter(W + "p")]
+
+
+def empty_sections(path):
+    """Numbered section headings that print with nothing under them (the next heading follows, only
+    empty lines between) - e.g. "מצב משפטי:" when no document was ticked."""
+    sys.path.insert(0, HERE)
+    import numlib
+    from docxlib import Docx, T as T_
+    d = Docx(path)
+    root = numlib.numbering_root(d)
+    if root is None:
+        return []
+    paras = numlib.body_paragraphs(d.trees[numlib.DOCUMENT])
+    lab = numlib.simulate(paras, numlib.Numbering(root))
+    W_ = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+    def text(p):
+        return "".join(t.text or "" for t in p.iter(T_)).strip()
+    heads = [i for i in sorted(lab) if re.fullmatch(r"\d+\.?", lab[i]) and text(paras[i])]
+    out = []
+    for a, b in zip(heads, heads[1:]):
+        own = text(paras[a])
+        if ":" not in own or own.split(":", 1)[1].strip(" .	"):
+            continue
+        if any(text(p) or p.find(".//" + W_ + "drawing") is not None for p in paras[a + 1:b]):
+            continue
+        out.append(own.split(":", 1)[0].strip())
+    return out
 
 
 HANG_RE = re.compile(r"^\s*([^:{}\n]{2,40}):[\s\t]*[.,;]?\s*$")
@@ -181,6 +214,10 @@ def main():
                     L.append(f"- **ערכים שאינם מהאפשרויות** (תנאי `==` עליהם לא יתקיים): {'; '.join(off[:8])}")
                 if hanging:
                     L.append(f"- תוויות בלי ערך: {', '.join(sorted(set(hanging))[:12])}")
+                bare = empty_sections(out)
+                if bare:
+                    L.append(f"- **סעיפים שיודפסו בלי תוכן** (רק הכותרת): {', '.join(bare)} - חסרים נתונים בפרויקט, "
+                             "או שהתבנית צריכה נוסח למקרה הזה")
         L.append("")
     common = sorted((k for k, v in hang_count.items() if v >= max(2, (len(cases) + 1) // 2)), key=lambda k: -hang_count[k])
     if common:

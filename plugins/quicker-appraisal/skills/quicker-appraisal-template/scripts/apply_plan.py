@@ -42,6 +42,8 @@ Plan format:
     {"op": "wrap_tag", "p": "P0101", "tag": "{#p.ad.rentalGroup}", "open": "{#p.ad.ifLease == 'קיים'}",
      "close": "{/p.ad.ifLease == 'קיים'}"},     # existing tag/block -> inside a condition (lint ungated-detail)
     {"op": "reanchor"},                            # existing template: move block tags off lines of their own
+    {"op": "tidy_blanks"},                         # existing template: one blank line at most, tags off line starts,
+                                                   # a hidden section takes its spacer with it (lint blank-run)
     {"op": "relink_sublist", "sub_num": "34", "main_num": "32", "level": 1}   # sub-items 10.1.. numbered by their
                                                    # own list -> the heading's list (lint detached-sublist)
   ]
@@ -106,6 +108,7 @@ def append_text_run(p, text):
 
 TRAILING_OPENERS_RE = re.compile(r"(?:\{\s*[#^][^{}]*\})+\s*$")
 LEADING_CLOSERS_RE = re.compile(r"^(?:\{\s*/[^{}]*\})+")
+LEADING_TAGS_RE = re.compile(r"^(?:\{\s*[#/^][^{}]*\})+")
 
 
 def append_tags(p, seq):
@@ -595,6 +598,120 @@ class Applier:
                 self.dirty.add(part)
         return result
 
+    def tidy_blanks(self):
+        """Blank lines the template itself carries (an existing template, after reanchor):
+          1. a run of 2+ empty plain paragraphs becomes one (Word layout leftovers - 16 in a row were found
+             in a real bank template; every one prints as an empty line in every report);
+          2. block tags at the very START of a plain paragraph move to the END of the paragraph before it -
+             the anchor placement: a false block then leaves no empty line. A spacer line that carries only
+             tags (reanchor's fallback) is treated the same, and becomes a plain spacer;
+          3. a condition that opens right after an empty spacer opens before the spacer instead, so a hidden
+             section takes its spacer with it (two spacers in a row otherwise). Loops never take a spacer
+             (it would repeat per item).
+        Empty paragraphs that hold a section break, a page break or a picture are never touched.
+        Returns {"collapsed": n, "anchored": n, "spacers": n}."""
+        res = {"collapsed": 0, "anchored": 0, "spacers": 0}
+        W_ = NS["w"]
+
+        def special(el):
+            return (el.find("w:pPr/w:sectPr", NS) is not None or
+                    any(b.get(q("w:type")) == "page" for b in el.iter(q("w:br"))) or
+                    paragraph_drawings(el) or el.find(".//{%s}pict" % W_) is not None or
+                    el.find(".//{%s}object" % W_) is not None or el.find(".//{%s}txbxContent" % W_) is not None)
+
+        def blank(el):
+            return (el is not None and el.tag == P and not has_direct_numbering(el) and not para_text(el).strip()
+                    and not special(el))
+
+        def anchor(el):            # a paragraph block tags may be appended to
+            return (el is not None and el.tag == P and not has_direct_numbering(el) and not is_tag_line(el)
+                    and para_text(el).strip() and not SOLO_RE.search(para_text(el)) and not special(el))
+
+        def is_open(t):
+            return t.lstrip("{").lstrip().startswith(("#", "^"))
+
+        containers, seen = [], set()
+        for pi in self.paras:
+            c = pi.el.getparent()
+            if c is None or pi.textbox or pi.twin is not None or id(c) in seen:
+                continue
+            seen.add(id(c))
+            containers.append((c, pi.part))
+
+        def closes_at_line_end(kids, idx, pos):
+            """The block opened in kids[idx] ending at text position pos closes at the END of a paragraph
+            (only block tags after its closer) - it covers whole lines, so its opener may move up a line."""
+            depth = 1
+            for el in kids[idx:]:
+                if el.tag != P:
+                    return False           # spans a table - leave it
+                text = para_text(el)
+                start = pos if el is kids[idx] else 0
+                for t in BLOCK_TAG_RE.finditer(text, start):
+                    depth += -1 if t.group(1) == "/" else 1
+                    if depth == 0:
+                        rest = text[t.end():]
+                        return not BLOCK_TAG_RE.sub("", rest).strip()
+            return False
+
+        def collapse(container):
+            kids = [k for k in container if k.tag not in SKIPPABLE]
+            i, n = 0, 0
+            while i < len(kids):
+                if blank(kids[i]):
+                    j = i
+                    while j < len(kids) and blank(kids[j]):
+                        j += 1
+                    for k in kids[i + 1:j]:
+                        container.remove(k)
+                        n += 1
+                    i = j
+                else:
+                    i += 1
+            return n
+
+        for container, part in containers:
+            n = collapse(container)
+            changed = True
+            while changed:
+                changed = False
+                kids = [k for k in container if k.tag not in SKIPPABLE]
+                for idx, el in enumerate(kids):
+                    if el.tag != P or has_direct_numbering(el) or special(el) or idx == 0:
+                        continue
+                    text = para_text(el)
+                    m = LEADING_TAGS_RE.match(text)
+                    if not m:
+                        continue
+                    tags = [t.group(0) for t in BLOCK_TAG_RE.finditer(m.group(0))]
+                    if not all(closes_at_line_end(kids, idx, t.end()) for t in BLOCK_TAG_RE.finditer(m.group(0))
+                               if is_open(t.group(0))):
+                        continue                   # an inline block: moved, a false block would merge two lines
+                    X = kids[idx - 1]
+                    conds = all(is_open(t) for t in tags) and not any(self._is_loop_tag(t) for t in tags)
+                    target, spacer = None, False
+                    if conds and blank(X) and idx >= 2 and anchor(kids[idx - 2]):
+                        target, spacer = kids[idx - 2], True
+                    elif anchor(X):
+                        target = X
+                    if target is None:
+                        continue
+                    replace_span(el, 0, len(m.group(0)), "")
+                    append_tags(target, "".join(tags))   # a spacer that carried tags stays, as a plain spacer
+                    res["anchored"] += 1
+                    res["spacers"] += 1 if spacer else 0
+                    changed = True
+                    break
+            n += collapse(container)
+            res["collapsed"] += n
+            self.dirty.add(part)
+        return res
+
+    def op_tidy_blanks(self, op):
+        r = self.tidy_blanks()
+        return (f"{r['collapsed']} שורות ריקות כפולות הוסרו; {r['anchored']} תגיות הועברו לסוף הפסקה הקודמת "
+                f"({r['spacers']} מהן עם שורת הרווח שלפני הסעיף, שנעלמת עם הסעיף)")
+
     def op_relink_sublist(self, op):
         res = numlib.relink_sublist(self.doc, str(op["sub_num"]), str(op["main_num"]), int(op.get("level", 1)))
         self.dirty.add(numlib.DOCUMENT)
@@ -819,12 +936,12 @@ class Applier:
     # ---------- driver ----------
     def run(self, plan):
         """Phases: insert_paragraph -> text ops -> delete_paragraph -> wrap_rows -> wrap_block ->
-        delete_rows -> reanchor -> relink_sublist -> strip_markup. Deletions run before block placement so a block is never
+        delete_rows -> reanchor -> tidy_blanks -> relink_sublist -> strip_markup. Deletions run before block placement so a block is never
         anchored on a paragraph that is about to disappear."""
         ops = plan.get("ops", [])
         text_ops = ("replace", "delete", "insert", "set_text", "wrap_inline", "wrap_tag")
         known = text_ops + ("wrap_rows", "wrap_block", "insert_paragraph", "delete_paragraph", "delete_rows",
-                            "strip_markup", "set_alt", "delete_drawings", "reanchor", "relink_sublist")
+                            "strip_markup", "set_alt", "delete_drawings", "reanchor", "relink_sublist", "tidy_blanks")
 
         def phase(names, fn=None):
             for i, op in enumerate(ops):
@@ -902,6 +1019,7 @@ class Applier:
                           "מסמן קובץ כזה כפגום. עטוף את הטבלה (וכותרת שלה) ב-wrap_block על ‎.length.")
         phase(("delete_rows",))
         phase(("reanchor",))
+        phase(("tidy_blanks",))
         phase(("relink_sublist",))
         for i, op in enumerate(ops):
             if op.get("op") != "strip_markup":

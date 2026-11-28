@@ -159,6 +159,7 @@ instead of writing the report by hand: `summary`, `decisions` (list), `unmatched
 | `strip_markup` `{markup, comments, highlight_on_tags}` | remove Word comments once their instructions are applied (and, if asked, leftover `[[...]]`) |
 | `wrap_tag` `{p, tag, open, close, nth?}` | existing template: put an existing tag - or a whole existing block, from its opener to its matching closer - inside a condition (lint `ungated-detail` writes these for you) |
 | `reanchor` `{}` | existing template whose block tags sit on lines of their own (lint `tag-only-line`): moves them into the neighbouring paragraphs - same printed text, no blank lines |
+| `tidy_blanks` `{}` | existing template (after `reanchor`): runs of empty paragraphs become one (lint `blank-run`), block tags at the start of a line whose block covers whole lines move to the end of the line before, a condition after a spacer takes the spacer with it. Inline blocks, page/section breaks and pictures are left alone |
 | `relink_sublist` `{sub_num, main_num, level}` | sub-items ("10.1", "10.2") numbered by a list of their own (lint `detached-sublist`): moves them into the heading's list, same look - their number follows the heading when conditional sections before it are hidden |
 
 `wrap_block` accepts `"loop": false` / `true` to override loop detection (see step 4: pass `--catalog` and
@@ -338,6 +339,14 @@ python3 $S/validate.py out/<name>_template.docx work/catalog.json work/ --report
   the same. Render one dataset with the old and the new template: `diff_renders.py old.docx new.docx
   --normalize` must say "identical text", and without `--normalize` the removed lines are the blank
   ones. The few tag lines it reports as kept are structural - say which, in one line.
+  **Empty lines and stray punctuation in real reports** (a real project rendered with 63 of 163 paragraphs
+  empty): `blank-run` (empty paragraphs in a row the template carries - Word leftovers, 16 in a row were
+  found), `value-only-line` (a line holding only a value, printed without its condition), `empty-wrapper`
+  (`, שכונת "{x}"` / `({x})` printing `""` / `()`). `--fix-ops` writes all three (`tidy_blanks`,
+  `wrap_block`, a ternary `replace`). Measured on 8 real projects x 2 engines: empty lines halved, the
+  printed text identical. `real_check.py` fills each field's form `defaultValue` like Quicker does, and
+  lists numbered sections printed with only their heading ("מצב משפטי:" with nothing ticked) - missing
+  data for quicker-appraisal-qa, or a wording the template needs for that case.
   **Section numbers that jump** ("10.4" then "12", lint `detached-sublist`): the sub-items of a section
   are numbered by a separate list whose top number is fixed (often pushed by empty hidden numbered
   paragraphs), so once a conditional section before it is hidden or shown, the heading renumbers and
