@@ -3,13 +3,14 @@
 Static checks for a Quicker easy-template-x Word template against a form catalog.
 
 Usage:
-    python3 lint_template.py <template.docx> <catalog.json> [--json issues.json] [--quiet]
+    python3 lint_template.py <template.docx> <catalog.json> [--json issues.json] [--fix-ops fixes.json] [--quiet]
 
 Checks
   errors   : unbalanced / mismatched {#..}{/..}, unknown variables, unknown filters,
              bare field names outside their loop, '!x == y' precedence bug, tags ending with ']',
-             tags broken across paragraphs, groups printed as values
-  warnings : '{/}' anonymous closers, empty condition blocks, filter/type mismatches,
+             tags broken across paragraphs, groups printed as values, blocks inside numbered paragraphs
+             that v3 turns into whole-paragraph deletes/repeats (list-paragraph-block / -loop)
+  warnings : block tags on a line of their own (= a blank line in every report), '{/}' anonymous closers, empty condition blocks, filter/type mismatches,
              booleans or lists printed raw, richtext without | html, images without maxSize,
              legacy top-level image names, undocumented p.* fields, smart quotes,
              single-column row loops
@@ -22,7 +23,7 @@ import os
 from collections import Counter
 
 sys.path.insert(0, os.path.dirname(__file__))
-from docxlib import Docx, collect, para_text, paragraph_drawings  # noqa: E402
+from docxlib import Docx, collect, para_text, paragraph_drawings, is_tag_line  # noqa: E402
 
 FILTERS = {"date", "currency", "fixed", "list", "includes", "isEmpty", "stripTag", "html", "lower",
            "maxSize", "frame", "rounded", "align", "gap", "grid", "inc", "loopSep"}
@@ -83,6 +84,10 @@ class Lint:
             self.all_fields_by_name.setdefault(f["name"], f)
         self.issues = []
         self.used = Counter()
+        self.cmp = {}            # field name -> [(literal, negated, where)]  (comparisons with option text)
+        self.printed = set()     # field names printed as values
+        self.gated = set()       # (field, where) already reported by check_gating
+        self.fixes = []          # apply_plan ops that fix findings mechanically (--fix-ops)
 
     def add(self, level, code, where, tag, msg):
         self.issues.append({"level": level, "code": code, "where": where, "tag": tag, "message": msg})
@@ -272,7 +277,19 @@ class Lint:
         paras, tables = collect(doc)
         stack = []
         last_part = None
-        for pi in paras:
+        for idx, pi in enumerate(paras):
+            if is_tag_line(pi.el) and not pi.table:
+                self.add("warning", "tag-only-line", pi.id, para_text(pi.el).strip()[:80],
+                         "block tags on a line of their own - the engine keeps this paragraph as an EMPTY LINE in the "
+                         "report (v3 and v8). Move the tags into the neighbouring paragraphs: apply_plan op "
+                         "{\"op\": \"reanchor\"}")
+            ptext = para_text(pi.el)
+            fv = re.match(r"^\s*([^:{}\t]{2,40}):[\s\t]*([^{}\t][^{}]{0,40})$", ptext) if "{" not in ptext and not pi.table else None
+            if fv and re.search(r"[א-ת]{2}", fv.group(2)):
+                self.add("info", "fixed-value", pi.id, ptext.strip()[:80],
+                         f"'{fv.group(1).strip()}' is followed by fixed text '{fv.group(2).strip()}' - if it changes from "
+                         "report to report it needs a form field (quicker-appraisal-form finds or adds it); fine if it "
+                         "is the same in every report of this template")
             if pi.part != last_part:
                 if stack and last_part:
                     for fr in stack:
@@ -280,6 +297,7 @@ class Lint:
                 stack = []
                 last_part = pi.part
             text = para_text(pi.el)
+            self._cur_pi = pi
             where = pi.id + (f" ({pi.table} r{pi.row}c{pi.col})" if pi.table else "") + (" textbox" if pi.textbox else "")
             if text.count("{") != text.count("}"):
                 self.add("error", "broken-tag", where, text[:80],
@@ -303,6 +321,10 @@ class Lint:
                 if inner.startswith("#"):
                     expr = inner[1:].strip()
                     main, value, fnames = self.check_expr(expr, where, tag, stack, "open")
+                    self.note_comparisons(expr, where, block=True)
+                    if main and main[0] == "group" and value == expr.strip():
+                        self.check_gating(main[1].get("name") if isinstance(main[1], dict) else None, where, tag,
+                                          stack, text, group=main[1])
                     neg = re.fullmatch(r"!\s*([\w.]+)", expr)
                     if neg:
                         segs = neg.group(1).split(".")
@@ -323,11 +345,16 @@ class Lint:
                             and value == expr.strip():
                         frame.update(kind="imageloop")
                     if pi.numbered and not pi.table:
-                        self.add("warning", "list-paragraph-block", where, tag,
-                                 "block opened inside a numbered list paragraph - on engine v3 the engine "
-                                 "repeats/removes whole list paragraphs, so a false condition deletes the entire line "
-                                 "(and multi-paragraph blocks get scrambled). Use a ternary value tag, or open the block "
-                                 "in an un-numbered paragraph.")
+                        # judged at the closer: fine only when it wraps 1-2 WHOLE numbered paragraphs
+                        frame["num"] = {"idx": idx, "at_start": not text[:m.start()].strip()}
+                    for outer in stack:
+                        outer["nested"] = True
+                    il = re.fullmatch(r"(!?)\s*p\.ad\.(\w+)\.length", expr)
+                    if il and (self.top_fields.get(il.group(2)) or {}).get("kind") in ("image", "images"):
+                        new = (f"p.ad.{il.group(2)} | isEmpty" if il.group(1) else f"!(p.ad.{il.group(2)} | isEmpty)")
+                        frame["imglen"] = new
+                        self.fixes.append({"op": "replace", "p": pi.id, "find": tag, "with": "{#" + new + "}",
+                                           "note": "תמונה אחת היא אובייקט - .length מסתיר אותה"})
                     stack.append(frame)
                 elif inner.startswith("/"):
                     expr = inner[1:].strip()
@@ -335,6 +362,9 @@ class Lint:
                         self.add("error", "unopened-close", where, tag, "closing tag without an open block")
                         continue
                     fr = stack.pop()
+                    if fr.get("imglen"):
+                        self.fixes.append({"op": "replace", "p": pi.id, "find": tag, "with": "{/" + fr["imglen"] + "}",
+                                           "note": "סוגר התנאי המתוקן"})
                     if not expr:
                         self.add("warning", "anonymous-close", where, tag,
                                  f"closing tag should repeat the opening expression: {{/{fr['expr']}}}")
@@ -342,6 +372,8 @@ class Lint:
                             re.sub(r"\s+", "", "!(" + expr + ")") != re.sub(r"\s+", "", fr["expr"]):
                         self.add("error", "mismatched-close", where, tag,
                                  f"closes '{fr['expr']}' (opened at {fr['where']}) - nesting is wrong or a closer is missing")
+                    if fr.get("num"):
+                        self.check_numbered_block(fr, pi, idx, text, m, where, tag)
                     # empty block?
                     if fr["pi"] is pi:
                         between = text[fr["pos"]:m.start()]
@@ -359,6 +391,10 @@ class Lint:
                                  "open and close are in the same table column but different rows - the engine will repeat the COLUMN, not the rows")
                 else:
                     self.check_expr(inner, where, tag, stack, "value")
+                    self.note_comparisons(inner, where, block=False)
+                    for name in re.findall(r"p\.ad\.(\w+)", STR_RE.sub("''", inner)):
+                        self.printed.add(name)
+                        self.check_gating(name, where, tag, stack, inner)
                     if re.search(r"\|\s*html\b", inner):
                         rest = (text[:m.start()] + text[m.end():]).strip()
                         if rest:
@@ -376,7 +412,142 @@ class Lint:
                                      "paragraph (a condition goes on the heading, not here)")
         for fr in stack:
             self.add("error", "unclosed", fr["where"], fr["tag"], "opened and never closed")
+        self.check_options()
+        unk = {m.group(1) for i in self.issues if i["code"] == "unknown-variable"
+               for m in [re.match(r"(p\.ad\.\w+) is not", i["message"])] if m}
+        used_ad = {u for u in self.used if u.startswith("p.ad.")} | unk
+        if len(unk) >= 8 and len(unk) / max(1, len(used_ad)) >= 0.15:
+            self.add("error", "foreign-form", "-", f"{len(unk)} of {len(used_ad)} p.ad fields",
+                     "most of these unknown tags mean the template was built for ANOTHER form (another organization, "
+                     "or another of its forms) - not that the form lacks fields. Confirm which organization and form the "
+                     "template belongs to (whoami, list_custom_form_templates) before fixing tags or adding fields (match_form.py in the form skill finds the right form); "
+                     "fixes that use this form's conditions would be wrong for the template's own form")
         return self.issues
+
+    # ---------------- form logic vs template logic ----------------
+    CONTEXT_FIELDS = {"referrer", "appraisalPurpose", "appraisalType", "propertyType", "propertyDestiny"}
+    UNCHECKED_RE = re.compile(r"לא נבדק|טרם נבדק|לא ידוע|לא נמסר|לא הוצג|לא נבדקה")
+
+    def check_gating(self, name, where, tag, stack, own_expr, group=None):
+        """A detail the form shows only under its question's answer, printed without that condition: a hidden
+        field keeps its old value, so after the answer changes the report still prints it."""
+        f = group if group is not None else self.top_fields.get(name)
+        if not isinstance(f, dict) or not f.get("if_tpl") or f.get("if_needs_review"):
+            return
+        fname = f.get("name") or name
+        if (fname, where) in self.gated:
+            return
+        cond = f["if_tpl"]
+        needed = {m for m in re.findall(r"p\.ad\.(\w+)", cond) if m != fname}
+        needed |= {m for m in re.findall(r"\bp\.(\w+)", cond) if m != "ad"}
+        if not needed:
+            return
+        context = " ".join(fr["expr"] for fr in stack) + " " + own_expr
+        missing = sorted(n for n in needed if not re.search(r"\bp\.(ad\.)?" + re.escape(n) + r"\b", context))
+        if not missing:
+            return
+        self.gated.add((fname, where))
+        ctx_only = all(m in self.CONTEXT_FIELDS for m in missing)
+        target = None                     # a group: its own opener (called before it is pushed)
+        if group is None:
+            for fr in reversed(stack):    # a field: the block that already tests it ({#x}...{x}...{/x})
+                if re.search(r"\bp\.ad\." + re.escape(fname) + r"\b", fr["expr"]):
+                    target = fr
+                    break
+        if not ctx_only:
+            if target is not None:
+                ttag = "{#" + target["imglen"] + "}" if target.get("imglen") else target["tag"]
+                key = (target["pi"].id, ttag, cond)
+                if key not in {(x["p"], x.get("tag"), x.get("open", "")[2:-1]) for x in self.fixes}:
+                    self.fixes.append({"op": "wrap_tag", "p": target["pi"].id, "tag": ttag,
+                                       "open": "{#" + cond + "}", "close": "{/" + cond + "}",
+                                       "note": f"מוצג בטופס רק כאשר {cond}"})
+            elif group is not None and not (self._cur_pi.numbered or self._cur_pi.table):
+                # a group opened here without a condition: wrap the whole loop
+                self.fixes.append({"op": "wrap_tag", "p": self._cur_pi.id, "tag": tag,
+                                   "open": "{#" + cond + "}", "close": "{/" + cond + "}",
+                                   "note": f"מוצג בטופס רק כאשר {cond}"})
+            elif group is None and not (self._cur_pi.numbered or self._cur_pi.table) \
+                    and len(re.findall(r"\{[^{}]*\}", para_text(self._cur_pi.el))) == 1:
+                # a "label: value" line: the whole line goes (no label left hanging empty)
+                self.fixes.append({"op": "wrap_block", "from": self._cur_pi.id, "to": self._cur_pi.id,
+                                   "open": "{#" + cond + "}", "close": "{/" + cond + "}",
+                                   "note": f"השורה מוצגת רק כאשר {cond} - כמו בטופס"})
+            # otherwise (several tags in the line, a numbered item, a table cell): reported, fixed by hand
+        what = "group" if group is not None else "field"
+        self.add("info" if ctx_only else "warning", "ungated-detail", where, tag,
+                 f"the form shows this {what} only when {cond} - printed here without a condition on "
+                 f"{', '.join(missing)}. A hidden field keeps its old value, so after the answer changes the report "
+                 f"still prints it. Wrap it in {{#{cond}}}...{{/{cond}}}"
+                 + (" (a template made for one bank/purpose may not need it)" if ctx_only else ""))
+
+    def note_comparisons(self, expr, where, block):
+        e = expr.replace("‘", "'").replace("’", "'")
+        neg_all = block and e.lstrip().startswith("!")
+        for m in re.finditer(r"p\.ad\.(\w+)\s*(==|!=|===|!==)\s*'([^']*)'|'([^']*)'\s*(==|!=|===|!==)\s*p\.ad\.(\w+)", e):
+            name = m.group(1) or m.group(6)
+            lit = m.group(3) if m.group(1) else m.group(4)
+            op = m.group(2) or m.group(5)
+            self.cmp.setdefault(name, []).append((lit, block and (op.startswith("!") or neg_all), where))
+        for m in re.finditer(r"p\.ad\.(\w+)\s*\|\s*includes\s*:\s*'([^']*)'", e):
+            self.cmp.setdefault(m.group(1), []).append((m.group(2), neg_all, where))
+
+    def check_options(self):
+        """Every answer of a choice field the template branches on gets its own wording - above all
+        "לא נבדק" must not fall into the branch of "לא"."""
+        for name, uses in self.cmp.items():
+            f = self.top_fields.get(name)
+            opts = (f or {}).get("options") or []
+            if not opts:
+                continue
+            lits = {u[0] for u in uses}
+            for lit, _, where in uses:
+                if lit not in opts:
+                    self.add("warning", "unknown-option", where, f"p.ad.{name} '{lit}'",
+                             f"'{lit}' is not one of the field's options ({' / '.join(opts[:8])}) - the comparison "
+                             "never matches. Copy the option text exactly")
+            negs = [u for u in uses if u[1]]
+            unchecked = [o for o in opts if self.UNCHECKED_RE.search(o) and o not in lits]
+            if negs and unchecked:
+                lit, _, where = negs[0]
+                self.add("warning", "unchecked-as-negative", where, f"p.ad.{name} != '{lit}'",
+                         f"a negated branch (!= '{lit}') also prints for {', '.join(repr(u) for u in unchecked)} - "
+                         "the report would state a finding nobody checked. Give that answer its own wording")
+            eqs = {u[0] for u in uses if not u[1]}
+            if len(eqs) >= 2 and not negs and name not in self.printed:
+                left = [o for o in opts if o not in lits]
+                if left:
+                    self.add("warning" if any(self.UNCHECKED_RE.search(o) for o in left) else "info",
+                             "option-without-wording", uses[0][2], f"p.ad.{name}",
+                             f"the template words {len(eqs)} answers but not: {', '.join(left)} - those reports print "
+                             "nothing here")
+
+    def check_numbered_block(self, fr, pi, idx, text, m, where, tag):
+        """A block opened in a numbered paragraph runs on the list strategy (v3: every block; v8: loops),
+        which repeats/removes WHOLE paragraphs. Verified clean on both engines only when the block wraps
+        1-2 whole numbered paragraphs and holds no other block."""
+        whole = fr["num"]["at_start"] and not text[m.end():].strip() and pi.numbered \
+            and 0 <= idx - fr["num"]["idx"] <= 1 and not fr.get("nested")
+        loop = fr.get("kind") in ("group", "customers", "imageloop")
+        if whole:
+            if not loop:
+                self.add("info", "list-paragraph-block", fr["where"], fr["tag"],
+                         "condition around a whole numbered item - clean on v3 (production); after the v8 "
+                         "deployment a false condition leaves an empty numbered line")
+            return
+        if loop:
+            self.add("error", "list-paragraph-loop", fr["where"], fr["tag"],
+                     "loop opened inside a numbered list paragraph - the engine (v3 and v8) repeats the WHOLE "
+                     "paragraph for every item" + (", and with blocks nested inside it v3 CRASHES when the group has "
+                                                   "2+ items" if fr.get("nested") else "") +
+                     ". Loop whole paragraphs (one numbered item per row of the group), or move the inline list "
+                     "to an un-numbered paragraph")
+        else:
+            self.add("error", "list-paragraph-block", fr["where"], fr["tag"],
+                     "condition inside a numbered list paragraph that does not wrap 1-2 whole numbered paragraphs - "
+                     "on engine v3 (production) the list strategy removes/repeats WHOLE paragraphs: a false condition "
+                     "deletes the entire line, longer blocks get scrambled. Use a ternary value tag "
+                     "({x ? ' text ' + x : ''}), or open the block in an un-numbered paragraph")
 
     def check_alt(self, pi, where, stack):
         """Image placeholders: a tag in a picture's alt text (engine 7+ swaps the picture)."""
@@ -412,6 +583,9 @@ def main():
         args.remove("--quiet")
     if "--json" in args:
         i = args.index("--json"); js = args[i + 1]; del args[i:i + 2]
+    fix_out = None
+    if "--fix-ops" in args:
+        i = args.index("--fix-ops"); fix_out = args[i + 1]; del args[i:i + 2]
     tpl, cat_path = args
     catalog = json.load(open(cat_path, encoding="utf-8"))
     lint = Lint(catalog)
@@ -429,6 +603,15 @@ def main():
             print(f"- [{i['level']}] {i['code']} @ {i['where']}: {i['tag'][:90]}  -> {i['message']}")
     if js:
         json.dump({"issues": issues, "used": dict(lint.used)}, open(js, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    if fix_out and any(i["code"] == "foreign-form" for i in issues):
+        json.dump({"summary": "לא נכתבו תיקונים - התבנית כנראה של טופס אחר", "ops": []},
+                  open(fix_out, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        print("fix ops: NONE - foreign-form: confirm the template's organization and form first")
+        fix_out = None
+    if fix_out:
+        json.dump({"summary": "תיקונים אוטומטיים מה-linter", "ops": lint.fixes + [{"op": "reanchor"}]},
+                  open(fix_out, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        print(f"fix ops: {len(lint.fixes)} -> {fix_out} (apply with apply_plan.py on this template)")
     sys.exit(1 if cnt.get("error") else 0)
 
 

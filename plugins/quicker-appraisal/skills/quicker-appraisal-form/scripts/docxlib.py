@@ -501,6 +501,24 @@ def has_direct_numbering(p):
     return ppr is not None and ppr.find("w:numPr", NS) is not None
 
 
+TAG_LINE_RE = re.compile(r"(?:\s*\{\s*[#/^][^{}]*\})+\s*")
+BLOCK_TAG_RE = re.compile(r"\{\s*([#/^])\s*([^{}]*?)\s*\}")
+
+
+def is_tag_line(p):
+    """A paragraph that holds nothing but block tags ({#x} / {/x} / {^x}) - "a tag on its own line".
+    The engine (v3 and v8) keeps such a paragraph as an EMPTY LINE in the generated report.
+    Paragraphs that carry a section break, a page break or a picture are never tag lines (they must stay)."""
+    if p is None or p.tag != P or p.find(".//w:sectPr", NS) is not None \
+            or p.find("w:pPr/w:pageBreakBefore", NS) is not None:
+        return False
+    atoms = paragraph_atoms(p)
+    if any(a.kind not in ("t", "tab") for a in atoms):
+        return False
+    text = "".join(a.text for a in atoms)
+    return "{" in text and TAG_LINE_RE.fullmatch(text) is not None
+
+
 WP = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
 PIC = "http://schemas.openxmlformats.org/drawingml/2006/picture"
 WPS = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"

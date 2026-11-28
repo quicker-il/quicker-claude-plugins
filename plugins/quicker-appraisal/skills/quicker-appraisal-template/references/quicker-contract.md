@@ -219,9 +219,10 @@ and list the choice under decisions.
   "שווי הנכס לאחר הפחתה ... ₪" - whether that amount is saved with the project is unconfirmed. Until
   confirmed: print the percentage, or `{p.ad.SummeryPer4 > 0 ? (p.ad.SummeryPer4 | currency) + ' ₪' : ''}`
   flagged **חשוב** (test on a real project). Top-level `quickSalePrice` from old templates: the linter warns.
-- Whether production removes the empty paragraph that a tag-only line leaves behind (stock
-  easy-template-x keeps it - see template-syntax.md §4). The skill avoids tag-only lines unless the
-  plan asks for `"block_style": "own"`.
+- ~~Whether production removes the empty paragraph that a tag-only line leaves behind~~ - settled
+  (November 2026): it does not. Reports from own-line templates come out full of blank lines, so the
+  skill never writes tag-only lines and `{"op": "reanchor"}` fixes existing templates
+  (template-syntax.md §4).
 - Time zone of `| date`: values are UTC timestamps. The render check formats them in Israel time; if the
   server formats in UTC, a date saved as Israeli midnight prints one day earlier.
 - `p.ad.planDataStatus`: production templates loop over it (`{#p.ad.planDataStatus}{planNumber}...`), the

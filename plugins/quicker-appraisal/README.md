@@ -1,13 +1,26 @@
 # Quicker - תבניות שומה וטופס שומה
 
-שני סקילים לשמאי מקרקעין שעובדים ב-Quicker:
+סקילים לשמאי מקרקעין שעובדים ב-Quicker:
 
 - **תבניות מסמכים** - הופך דוח שמאות בוורד (שומת מקרקעין, חוות דעת לבנק, היטל השבחה, מס שבח, ירושה
   ועוד) לתבנית מסמך של Quicker. העיצוב נשאר בדיוק כמו שהוא. במקומות שבהם הנתונים משתנים מדוח לדוח
-  מוכנסים משתנים. מתווספים תנאים לקטעים שמופיעים רק לפעמים, לולאות לטבלאות חוזרות ותמונות.
+  מוכנסים משתנים. מתווספים תנאים לקטעים שמופיעים רק לפעמים, לולאות לטבלאות חוזרות ותמונות. כל תבנית
+  נבדקת בהפקה, גם על נתונים של פרויקטים אמיתיים.
 - **טופס השומה של המשרד** - בונה ומעדכן את טופס השומה המותאם של המשרד. הבסיס הוא הדוחות שהמשרד כבר
   כותב, והטופס נבדק מול תקני השמאות, תקנות האתיקה ודרישות הבנקים והרשויות. כל שינוי מוצג לך לפני
   שהוא מתבצע, ואפשר להחזיר כל גרסה קודמת.
+- **בקרת איכות לפני הפקה** - בודק תיק לפני שמפיקים את הדוח: הערות "לבדיקה" שיודפסו כמו שהן, ערכים
+  שהטופס מסתיר, שדות שהתבנית מדפיסה ריקים, גוש/חלקה ושטחים שלא מתאימים לנסח, ביקור או נסח ישנים מ-3
+  חודשים, ושטח לפי תקן 9.1 בדוחות שנחתמים מ-2027.
+- **עסקאות השוואה** - טבלת השוואות לפי תקן 2.1 מעסקאות רשות המסים: אותה יד (יד שנייה לא מושווית ליד
+  ראשונה מקבלן), עד שנתיים מהמועד הקובע, לפחות 3 עסקאות וסך התאמות עד 35%. השווי ומקדמי ההתאמה נשארים
+  של השמאי.
+- **ביקור בנכס ושטח לפי 9.1** - רשימת הביקור של המשרד לנכס הזה, חישוב שטחים, ושטח הדירה לפי תקן 9.1
+  לצד 9.0.
+- **מצב תכנוני וזכויות** - טיוטת פרק התכנון (תקן 6.1) ופרק הזכויות (תקן 7.1) עם מקור לכל קביעה, ורשימת
+  מה שעוד חסר. תכנית שלא נקראה לא מסוכמת.
+- **קליטת משרד חדש** - מהטופס דרך התבניות ועד בדיקת מוכנות אחת לכל התבניות של המשרד: "מוכן" או מה
+  לתקן.
 
 ## מה צריך
 
@@ -49,15 +62,25 @@
 
 ## English
 
-Two skills for Israeli real-estate appraisers on Quicker:
+Skills for Israeli real-estate appraisers on Quicker:
 
 - **Document templates:** turns appraisal Word reports into Quicker document templates. The original
   design is kept; tags go where the data changes, with conditions, loops and images. Every template is
-  linted and test-rendered.
+  linted and test-rendered - also with the data of real projects.
 - **The office's appraisal form:** designs and updates the office's own Quicker appraisal form from the
   office's report formats. It is checked against the Israeli appraisal standards (1.1-22), the ethics
   regulations and bank and authority practice. Every change is a plan the user reviews and approves
   before Quicker applies it, and earlier versions can be restored.
+- **Pre-production check:** what would go wrong in a project's report - review notes that print verbatim,
+  values the form hides, empty fields the template prints, parcel and areas that differ from the extract,
+  a visit or extract older than 3 months, the standard 9.1 area in reports signed from 2027.
+- **Comparables:** a standard 2.1 table from Tax Authority deals - same hand, within 2 years, at least 3,
+  total adjustments up to 35%. The value and the adjustments stay the appraiser's.
+- **Visit and 9.1 area:** the office's visit checklist for the property, room areas, and the apartment
+  area per standard 9.1 next to 9.0.
+- **Planning and rights:** drafts of the planning (6.1) and rights (7.1) chapters with a source for every
+  statement and what is still missing; an unread plan is never summarised.
+- **Onboarding an office:** form, templates and one readiness gate over all the office's templates.
 
 **Requirements:** the Quicker connector. Changing forms also requires the permission to edit the
 office's settings, and the office must enable the form-editing tools in Quicker's MCP settings.

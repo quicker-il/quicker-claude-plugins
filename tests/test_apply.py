@@ -62,6 +62,42 @@ if not grid_para or "{#" in grid_para[0] or "{/" in grid_para[0]:
     fails.append(f"block tag anchored on the grid paragraph: {grid_para}")
 if "<w:highlight" in xml:
     fails.append("a highlight leaked into the template")
+
+# reanchor: block tags on lines of their own (each one an empty line in the report) move into the
+# neighbouring paragraphs - plain blocks anchor on the paragraph before, a block over one numbered item
+# goes inside that item (v3 list strategy), a loop anchors before its first item.
+from docx.oxml import OxmlElement   # noqa: E402
+from docx.oxml.ns import qn          # noqa: E402
+
+
+def numbered(par):
+    ppr = par._p.get_or_add_pPr()
+    num = OxmlElement("w:numPr")
+    for tag, val in (("w:ilvl", "0"), ("w:numId", "1")):
+        e = OxmlElement(tag)
+        e.set(qn("w:val"), val)
+        num.append(e)
+    ppr.append(num)
+
+
+d2 = Document()
+for text, num in [("פתיחה", 0), ("{#p.ad.lobby}", 0), ("לבניין יש לובי.", 0), ("{/p.ad.lobby}", 0),
+                  ("סעיף 1", 1), ("{#p.ad.lobby}", 0), ("סעיף אופציונלי", 1), ("{/p.ad.lobby}", 0), ("סעיף 2", 1),
+                  ("לווים:", 0), ("{#p.ad.borrowers}", 0), ("{borrowerName}", 0), ("{/p.ad.borrowers}", 0), ("סוף", 0)]:
+    par = d2.add_paragraph(text)
+    if num:
+        numbered(par)
+src2, out2, pp2 = (os.path.join(w, n) for n in ("own.docx", "own_out.docx", "own_plan.json"))
+d2.save(src2)
+json.dump({"ops": [{"op": "reanchor"}]}, open(pp2, "w"))
+r = subprocess.run([sys.executable, os.path.join(S, "apply_plan.py"), src2, pp2, out2, "--catalog", cat],
+                   capture_output=True, text=True)
+res2 = json.loads(r.stdout)
+got = [p.text for p in Document(out2).paragraphs]
+want = ["פתיחה{#p.ad.lobby}", "לבניין יש לובי.{/p.ad.lobby}", "סעיף 1", "{#p.ad.lobby}סעיף אופציונלי{/p.ad.lobby}",
+        "סעיף 2", "לווים:{#p.ad.borrowers}", "{borrowerName}{/p.ad.borrowers}", "סוף"]
+if res2["errors"] or got != want:
+    fails.append(f"reanchor: got {got} errors {res2['errors']}")
 for f in fails:
     print("FAIL:", f)
 print("apply_plan regression:", "FAILED" if fails else "ok", res["counts"])

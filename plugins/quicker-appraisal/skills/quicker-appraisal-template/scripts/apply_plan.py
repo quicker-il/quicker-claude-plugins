@@ -21,7 +21,7 @@ Plan format:
   "summary": "...", "decisions": ["..."],          # Hebrew - go into the mapping report as written
   "unmatched": [{"where": "P0040", "text": "קרמיקה", "note": "אין שדה לסוג ריצוף במטבח"}],
   "v8_only": ["..."],                              # features that work only after the v8 deployment
-  "block_style": "anchor",                         # default; "own" = block tags on their own lines
+  "block_style": "anchor",                         # default; "own" (tag-only lines = blank lines in reports) is deprecated
   "ops": [
     {"op": "replace", "p": "P0012", "find": "6938", "with": "{p.gush}", "nth": 1, "note": "גוש"},
     {"op": "replace", "p": "P0012", "find": "[[גוש]]", "with": "{p.gush}", "all": true},
@@ -38,7 +38,10 @@ Plan format:
     {"op": "set_alt", "p": "P0112", "nth": 1, "alt": "{p.ad.planImage | maxSize:240:160}"},      # picture placeholder (v8 branch)
     {"op": "delete_drawings", "p": "P0111"},                                       # remove sample photo frames
     # replace / insert / set_text accept "format": {"bold": false} to override bold/italic/underline of the new tag run
-    {"op": "strip_markup", "markup": true, "highlight_on_tags": true, "comments": true}
+    {"op": "strip_markup", "markup": true, "highlight_on_tags": true, "comments": true},
+    {"op": "wrap_tag", "p": "P0101", "tag": "{#p.ad.rentalGroup}", "open": "{#p.ad.ifLease == 'קיים'}",
+     "close": "{/p.ad.ifLease == 'קיים'}"},     # existing tag/block -> inside a condition (lint ungated-detail)
+    {"op": "reanchor"}                             # existing template: move block tags off lines of their own
   ]
 }
 Every op may carry "note" (Hebrew explanation for the mapping report).
@@ -53,10 +56,12 @@ sys.path.insert(0, os.path.dirname(__file__))
 from docxlib import (Docx, collect, paragraph_atoms, para_text, replace_span, find_span,  # noqa: E402
                      new_run_like, run_from_paragraph_mark, NS, q, P, R, T, TBL, PPR, RPR,
                      table_grid, cell_paragraphs, strip_highlight, nearest, set_preserve,
-                     has_direct_numbering, apply_format, paragraph_drawings, placeholder_png)
+                     has_direct_numbering, apply_format, paragraph_drawings, placeholder_png,
+                     is_tag_line, BLOCK_TAG_RE)
 
 SKIPPABLE = {q("w:bookmarkStart"), q("w:bookmarkEnd"), q("w:proofErr"), q("w:commentRangeStart"),
              q("w:commentRangeEnd"), q("w:permStart"), q("w:permEnd")}
+SOLO_RE = re.compile(r"\|\s*(html|grid)\b")       # block HTML / an image grid owns its whole paragraph
 
 
 class PlanError(Exception):
@@ -94,6 +99,26 @@ def append_text_run(p, text):
     else:
         p.append(r)
     return r
+
+
+TRAILING_OPENERS_RE = re.compile(r"(?:\{\s*[#^][^{}]*\})+\s*$")
+LEADING_CLOSERS_RE = re.compile(r"^(?:\{\s*/[^{}]*\})+")
+
+
+def append_tags(p, seq):
+    """Append block tags at the end of paragraph p - but when p already ENDS with openers of blocks that
+    start after it (an already-tagged template: anchor placement), the closers of seq go BEFORE those
+    openers, or the nesting breaks ({/new} would close inside the next block)."""
+    text = para_text(p)
+    m = TRAILING_OPENERS_RE.search(text)
+    c = LEADING_CLOSERS_RE.match(seq)
+    norm = lambda t: re.sub(r"[\s{}#^/!()]", "", t)  # noqa: E731
+    if m and c and not ({norm(x) for x in re.findall(r"\{[^{}]*\}", m.group(0))} &
+                        {norm(x) for x in re.findall(r"\{[^{}]*\}", c.group(0))}):
+        replace_span(p, m.start(), m.start(), c.group(0))
+        seq = seq[c.end():]
+    if seq:
+        append_text_run(p, seq)
 
 
 def prepend_text_run(p, text):
@@ -166,6 +191,7 @@ class Applier:
                     self.loop_paths.add(f["path"])
                     self.loop_names.add(f["name"])
         self.rowless = []
+        self.created_lines = set()        # tag-only paragraphs written by materialize_boundaries
         self.paras, self.tables = collect(doc)
         self.by_id = {pi.id: pi for pi in self.paras}
         self.log, self.errors, self.dirty = [], [], set()
@@ -290,6 +316,44 @@ class Applier:
             replace_span(p, s, s, op["open"])
         return self.on_both(pi, fn)
 
+    def op_wrap_tag(self, op):
+        """Wrap an EXISTING tag in a condition (fixing a template: lint ungated-detail). For a block opener
+        ({#x}) the condition goes around the whole block - before the opener and after its matching
+        closer, wherever that is; for a value tag, around the tag itself."""
+        pi = self.para(op["p"])
+        tag, nth = op["tag"], op.get("nth", 1)
+        sp = find_span(pi.el, tag, nth)
+        if not sp:
+            raise PlanError(f"tag not found in {op['p']}: {tag!r}")
+        s, e = sp
+        if not re.match(r"\{\s*[#^]", tag):
+            replace_span(pi.el, e, e, op["close"])
+            replace_span(pi.el, s, s, op["open"])
+            self.dirty.add(pi.part)
+            return f"{op['p']}: {op['open']}{tag}{op['close']}"
+        order = [x for x in self.paras if x.part == pi.part]
+        k = next(i for i, x in enumerate(order) if x is pi)
+        depth = 0
+        for j in range(k, len(order)):
+            q_ = order[j]
+            text = para_text(q_.el)
+            start = e if j == k else 0
+            if j == k:
+                depth = 1
+            for m in re.finditer(r"\{([^{}]*)\}", text[start:]):
+                inner = m.group(1).strip()
+                if inner[:1] in "#^":
+                    depth += 1
+                elif inner[:1] == "/":
+                    depth -= 1
+                    if depth == 0:
+                        pos = start + m.end()
+                        replace_span(q_.el, pos, pos, op["close"])
+                        replace_span(pi.el, s, s, op["open"])
+                        self.dirty.update({pi.part, q_.part})
+                        return f"{op['p']}..{q_.id}: {op['open']} … {op['close']}"
+        raise PlanError(f"no closer found for {tag!r} opened in {op['p']}")
+
     # ---------- structural ops (collected, applied together for correct nesting) ----------
     def plan_wrap_block(self, op, boundaries, order):
         first, fpi = self.block(op["from"])
@@ -361,7 +425,7 @@ class Applier:
                 and not solo.search(para_text(X))
             y_ok = Y is not None and Y.tag == P and not has_direct_numbering(Y) and not solo.search(para_text(Y))
             if style == "anchor" and x_ok:
-                append_text_run(X, seq)
+                append_tags(X, seq)
                 continue
             loopish = any(op.get("loop", self.is_loop_expr(t)) for _, _, t, op in opens)
             if style == "anchor" and not closes and y_ok and not loopish:
@@ -378,12 +442,163 @@ class Applier:
             else:
                 b["container"].append(tp)
             if style == "anchor":
-                for kind, _, t, op in items:
-                    why = "לולאה" if kind == "open" and op.get("loop", self.is_loop_expr(t)) else \
-                        "אחרי טבלה / פסקה ממוספרת / בקצה תא או תיבת טקסט"
-                    notes.append(f"{op['from']}..{op['to']}: {t} בשורה משלו ({why}) - עלולה להישאר שורה ריקה אחת. "
-                                 "אם יש פסקה ריקה אחרי הטבלה, כלול אותה בבלוק כדי שהתג ייעגן בה")
+                self.created_lines.add(tp)     # reanchor() may still find a clean place for these tags
         return notes
+
+    # ---------- tag-only lines -> anchored tags ----------
+    def _is_loop_tag(self, tag):
+        return self.is_loop_expr(tag)
+
+    def reanchor(self, only=None):
+        """Move block tags that sit on a line of their own (a tag-only paragraph, which BOTH engines keep
+        as an empty line in the report) into the neighbouring paragraphs. For each run of consecutive
+        tag-only lines between X (the element before) and Y (the element after), in order:
+          1. everything at the END of X when X is a plain paragraph (or numbered and the run only closes
+             blocks) - the anchor placement, clean on v3 and v8;
+          2. otherwise closers at the end of X (any paragraph), or at the start of Y when Y is an empty
+             plain paragraph (that spacer joins the closed block);
+          3. openers: a block of 1-2 numbered paragraphs with no other block tags -> opener at the start
+             of its first paragraph and closer at the end of its last (engine v3 list strategy: the whole
+             numbered item disappears, nothing left; v8: a false CONDITION leaves an empty numbered item);
+             Y an empty plain paragraph -> at its end; Y a plain paragraph and only conditions -> at its
+             start (a false condition leaves one empty line);
+          4. whatever is left stays on a tag line (reported).
+        only: restrict to runs that contain one of these paragraphs (lines this run created).
+        Returns {"moved": n, "kept": [(id, tags, reason)], "notes": [...]}."""
+        ids = {pi.el: pi.id for pi in self.paras}
+        containers, seen = [], set()
+        for pi in self.paras:
+            c = pi.el.getparent()
+            if c is None or pi.textbox or pi.twin is not None or id(c) in seen:
+                continue
+            seen.add(id(c))
+            containers.append((c, pi.part))
+
+        def usable(el):
+            return el is not None and el.tag == P and not is_tag_line(el) and not SOLO_RE.search(para_text(el))
+
+        def empty_plain(el):
+            return usable(el) and not has_direct_numbering(el) and not paragraph_atoms(el)
+
+        def tags_of(el):
+            return [m for m in BLOCK_TAG_RE.finditer(para_text(el))] if el is not None and el.tag == P else []
+
+        def is_open(t):
+            return t.lstrip("{").lstrip().startswith(("#", "^"))
+
+        def closes(close_tag, open_tag):
+            mc, mo = BLOCK_TAG_RE.fullmatch(close_tag), BLOCK_TAG_RE.fullmatch(open_tag)
+            if not mc or not mo or mc.group(1) != "/":
+                return False
+            ce, oe = re.sub(r"\s+", "", mc.group(2)), re.sub(r"\s+", "", mo.group(2))
+            return ce == "" or ce == oe or "!(" + ce + ")" == oe
+
+        result = {"moved": 0, "kept": [], "notes": []}
+        for container, part in containers:
+            kids = [k for k in container if k.tag not in SKIPPABLE]
+            runs, i = [], 0
+            while i < len(kids):
+                if is_tag_line(kids[i]):
+                    j = i
+                    while j < len(kids) and is_tag_line(kids[j]):
+                        j += 1
+                    lines = kids[i:j]
+                    runs.append({"lines": lines, "X": kids[i - 1] if i else None, "Y": kids[j] if j < len(kids) else None,
+                                 "seq": [m.group(0) for ln in lines for m in tags_of(ln)],
+                                 "todo": only is None or any(ln in only for ln in lines)})
+                    i = j
+                else:
+                    i += 1
+            after = {id(r["X"]): r for r in runs if r["X"] is not None}      # the run right after an element
+            for r in runs:
+                if not r["todo"]:
+                    continue
+                X, Y, seq = r["X"], r["Y"], r["seq"]
+                rid = ids.get(r["lines"][0], "שורת תגיות")
+                to_x, y_start, y_end, line = [], [], [], []
+                if not seq:
+                    pass
+                elif usable(X) and not (has_direct_numbering(X) and any(is_open(t) for t in seq)):
+                    to_x = seq
+                else:
+                    k = next((n for n, t in enumerate(seq) if is_open(t)), len(seq))
+                    C, O = seq[:k], seq[k:]
+                    if C:
+                        if usable(X):
+                            to_x = C
+                        elif empty_plain(Y):
+                            y_start = C
+                        else:
+                            line = C
+                    if O:
+                        placed = False
+                        if len(O) == 1 and O[0].lstrip("{").lstrip().startswith("#") and usable(Y) \
+                                and has_direct_numbering(Y) and not tags_of(Y) and not line:
+                            # one block over 1-2 whole numbered paragraphs -> tags inside them (v3 list strategy)
+                            nxt = Y.getnext()
+                            while nxt is not None and nxt.tag in SKIPPABLE:
+                                nxt = nxt.getnext()
+                            for content in ([Y], [Y, nxt]):
+                                last = content[-1]
+                                if not (usable(last) and has_direct_numbering(last)):
+                                    break
+                                if len(content) == 2 and tags_of(last):
+                                    tl = tags_of(last)
+                                    if len(tl) == 1 and closes(tl[0].group(0), O[0]) and \
+                                            para_text(last).rstrip().endswith(tl[0].group(0)):
+                                        prepend_text_run(Y, O[0])
+                                        placed = True
+                                    break
+                                nr = after.get(id(last))
+                                if nr is not None and nr["seq"] and closes(nr["seq"][0], O[0]):
+                                    prepend_text_run(Y, O[0])
+                                    append_text_run(last, nr["seq"].pop(0))
+                                    nr["todo"] = True
+                                    placed = True
+                                    break
+                            if placed and not self._is_loop_tag(O[0]):
+                                result["notes"].append(
+                                    f"{rid}: {O[0]} עטוף בתוך הפסקה הממוספרת - נקי במנוע הנוכחי (v3); אחרי מעבר ל-v8 "
+                                    "תנאי שקרי ישאיר שורה ממוספרת ריקה")
+                        if not placed and empty_plain(Y):
+                            y_end, placed = O, True
+                        if not placed and usable(Y) and not has_direct_numbering(Y) and not line \
+                                and not any(self._is_loop_tag(t) for t in O):
+                            y_start = y_start + O
+                            placed = True
+                            result["notes"].append(f"{rid}: {''.join(O)} בתחילת הפסקה הבאה - כשהתנאי שקרי "
+                                                   "תישאר שורה ריקה אחת")
+                        if not placed:
+                            line = line + O
+                if to_x:
+                    append_tags(X, "".join(to_x))
+                if y_start:
+                    prepend_text_run(Y, "".join(y_start))
+                if y_end:
+                    append_text_run(Y, "".join(y_end))
+                keep = r["lines"][0] if line else None
+                for ln in r["lines"]:
+                    if ln is not keep:
+                        ln.getparent().remove(ln)
+                if keep is not None:
+                    atoms = paragraph_atoms(keep)
+                    replace_span(keep, 0, atoms[-1].end if atoms else 0, "".join(line))
+                    why = ("אחרי טבלה" if X is not None and X.tag == TBL else
+                           "לולאה בלי פסקה לפניה" if any(self._is_loop_tag(t) and is_open(t) for t in line) else
+                           "אחרי פסקה ממוספרת" if X is not None and has_direct_numbering(X) else
+                           "בקצה תא / מסמך, או ליד פסקת html/grid")
+                    result["kept"].append((rid, "".join(line), why))
+                result["moved"] += len(r["lines"]) - (1 if keep is not None else 0)
+                self.dirty.add(part)
+        return result
+
+    def op_reanchor(self, op):
+        res = self.reanchor()
+        for rid, tags, why in res["kept"]:
+            self.warn(f"{rid}: {tags} נשאר בשורה משלו ({why}) - במקום הזה תישאר שורה ריקה אחת בדוח")
+        for n in res["notes"]:
+            self.warn(n)
+        return f"הוסרו {res['moved']} שורות תגיות (התגיות עברו לפסקאות הסמוכות), נשארו {len(res['kept'])}"
 
     @staticmethod
     def _grid_col(cell):
@@ -596,12 +811,12 @@ class Applier:
     # ---------- driver ----------
     def run(self, plan):
         """Phases: insert_paragraph -> text ops -> delete_paragraph -> wrap_rows -> wrap_block ->
-        delete_rows -> strip_markup. Deletions run before block placement so a block is never
+        delete_rows -> reanchor -> strip_markup. Deletions run before block placement so a block is never
         anchored on a paragraph that is about to disappear."""
         ops = plan.get("ops", [])
-        text_ops = ("replace", "delete", "insert", "set_text", "wrap_inline")
+        text_ops = ("replace", "delete", "insert", "set_text", "wrap_inline", "wrap_tag")
         known = text_ops + ("wrap_rows", "wrap_block", "insert_paragraph", "delete_paragraph", "delete_rows",
-                            "strip_markup", "set_alt", "delete_drawings")
+                            "strip_markup", "set_alt", "delete_drawings", "reanchor")
 
         def phase(names, fn=None):
             for i, op in enumerate(ops):
@@ -662,6 +877,13 @@ class Applier:
                 self.errors.append({"i": i, "op": op, "error": str(e)})
         for note in self.materialize_boundaries(boundaries, plan.get("block_style", "anchor")):
             self.warn(note)
+        if self.created_lines:            # fallback tag lines: try the numbered / empty-paragraph placements
+            res = self.reanchor(only=self.created_lines)
+            for rid, tags, why in res["kept"]:
+                self.warn(f"{tags} בשורה משלו ({why}) - תישאר שורה ריקה אחת. "
+                          "אם יש פסקה ריקה אחרי הטבלה, כלול אותה בבלוק כדי שהתג ייעגן בה")
+            for n in res["notes"]:
+                self.warn(n)
         for t in self.rowless:
             if t not in tbl_first:
                 continue
@@ -671,6 +893,7 @@ class Applier:
                 self.warn(f"{t}: כל שורות הטבלה בתוך לולאה/תנאי - כשאין פריטים תיווצר טבלה בלי שורות, ו-Word "
                           "מסמן קובץ כזה כפגום. עטוף את הטבלה (וכותרת שלה) ב-wrap_block על ‎.length.")
         phase(("delete_rows",))
+        phase(("reanchor",))
         for i, op in enumerate(ops):
             if op.get("op") != "strip_markup":
                 continue

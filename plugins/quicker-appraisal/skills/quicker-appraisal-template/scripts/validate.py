@@ -31,7 +31,13 @@ DS_HE = {"full": "מלא (אפשרות ראשונה)", "alt": "מלא (אפשר�
 
 
 def run(cmd, **kw):
-    return subprocess.run(cmd, capture_output=True, text=True, **kw)
+    return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", **kw)
+
+
+def native_path(p):
+    """setup_render.sh runs in bash: on Windows (Git Bash / MSYS) it prints /c/Users/... - node needs C:/Users/..."""
+    m = re.match(r"^/([a-zA-Z])/(.*)$", p)
+    return f"{m.group(1).upper()}:/{m.group(2)}" if os.name == "nt" and m else p
 
 
 def main():
@@ -75,7 +81,7 @@ def main():
             res["render_available"] = False
             res["renders"][eng] = {"unavailable": (st.stderr or st.stdout).strip()[:300]}
             continue
-        harness = st.stdout.strip().splitlines()[-1]
+        harness = native_path(st.stdout.strip().splitlines()[-1])
         res["renders"][eng] = {}
         for name, path in sets:
             out = os.path.join(work, "render", f"{eng}_{name}.docx")

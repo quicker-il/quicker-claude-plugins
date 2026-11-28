@@ -25,7 +25,7 @@ FORBIDDEN_NAMES = {".DS_Store", "Thumbs.db", "desktop.ini", "__MACOSX", "__pycac
 PRIVATE_FILES = {"word-image-plugin.cjs", "word-image-plugin.js", "word-loop-plugin.js", "word-expressions.js"}
 MAX_FILE = 256 * 1024
 # Scripts several skills ship a copy of; check_plugin requires the copies to be identical.
-SHARED_SCRIPTS = ("docx_outline.py", "docxlib.py")
+SHARED_SCRIPTS = ("docx_outline.py", "docxlib.py", "formlib.py", "formlogic.py")
 MAX_FILES = 512
 
 errors, warnings = [], []
