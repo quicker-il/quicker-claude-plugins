@@ -41,7 +41,9 @@ Plan format:
     {"op": "strip_markup", "markup": true, "highlight_on_tags": true, "comments": true},
     {"op": "wrap_tag", "p": "P0101", "tag": "{#p.ad.rentalGroup}", "open": "{#p.ad.ifLease == 'קיים'}",
      "close": "{/p.ad.ifLease == 'קיים'}"},     # existing tag/block -> inside a condition (lint ungated-detail)
-    {"op": "reanchor"}                             # existing template: move block tags off lines of their own
+    {"op": "reanchor"},                            # existing template: move block tags off lines of their own
+    {"op": "relink_sublist", "sub_num": "34", "main_num": "32", "level": 1}   # sub-items 10.1.. numbered by their
+                                                   # own list -> the heading's list (lint detached-sublist)
   ]
 }
 Every op may carry "note" (Hebrew explanation for the mapping report).
@@ -58,6 +60,7 @@ from docxlib import (Docx, collect, paragraph_atoms, para_text, replace_span, fi
                      table_grid, cell_paragraphs, strip_highlight, nearest, set_preserve,
                      has_direct_numbering, apply_format, paragraph_drawings, placeholder_png,
                      is_tag_line, BLOCK_TAG_RE)
+import numlib  # noqa: E402
 
 SKIPPABLE = {q("w:bookmarkStart"), q("w:bookmarkEnd"), q("w:proofErr"), q("w:commentRangeStart"),
              q("w:commentRangeEnd"), q("w:permStart"), q("w:permEnd")}
@@ -592,6 +595,11 @@ class Applier:
                 self.dirty.add(part)
         return result
 
+    def op_relink_sublist(self, op):
+        res = numlib.relink_sublist(self.doc, str(op["sub_num"]), str(op["main_num"]), int(op.get("level", 1)))
+        self.dirty.add(numlib.DOCUMENT)
+        return res
+
     def op_reanchor(self, op):
         res = self.reanchor()
         for rid, tags, why in res["kept"]:
@@ -811,12 +819,12 @@ class Applier:
     # ---------- driver ----------
     def run(self, plan):
         """Phases: insert_paragraph -> text ops -> delete_paragraph -> wrap_rows -> wrap_block ->
-        delete_rows -> reanchor -> strip_markup. Deletions run before block placement so a block is never
+        delete_rows -> reanchor -> relink_sublist -> strip_markup. Deletions run before block placement so a block is never
         anchored on a paragraph that is about to disappear."""
         ops = plan.get("ops", [])
         text_ops = ("replace", "delete", "insert", "set_text", "wrap_inline", "wrap_tag")
         known = text_ops + ("wrap_rows", "wrap_block", "insert_paragraph", "delete_paragraph", "delete_rows",
-                            "strip_markup", "set_alt", "delete_drawings", "reanchor")
+                            "strip_markup", "set_alt", "delete_drawings", "reanchor", "relink_sublist")
 
         def phase(names, fn=None):
             for i, op in enumerate(ops):
@@ -894,6 +902,7 @@ class Applier:
                           "מסמן קובץ כזה כפגום. עטוף את הטבלה (וכותרת שלה) ב-wrap_block על ‎.length.")
         phase(("delete_rows",))
         phase(("reanchor",))
+        phase(("relink_sublist",))
         for i, op in enumerate(ops):
             if op.get("op") != "strip_markup":
                 continue
