@@ -210,6 +210,7 @@ For a select with several options, one block per option value.
 | block tag on a line of its own (`tag-only-line`) | the engine keeps the paragraph: an empty line in the report, two around every shown block | `wrap_block`; existing templates: `{"op": "reanchor"}` |
 | condition inside a numbered paragraph, not wrapping 1-2 whole items (`list-paragraph-block`, error) | v3: a false condition deletes the whole numbered line; longer blocks get scrambled | ternary value tag, or `wrap_block` |
 | loop inside a numbered paragraph with other text (`list-paragraph-loop`, error) | the whole numbered paragraph repeats per item; with nested blocks v3 crashes at 2+ items | inline name list -> indexed value tags (§3); otherwise loop whole paragraphs |
+| sub-items numbered by a list of their own (`detached-sublist`) | their "10." is that list's fixed counter: a hidden / shown conditional section renumbers the heading, not them (10.4 -> 12) | `{"op": "relink_sublist", ...}` (lint `--fix-ops` writes it) |
 | block inside a table cell | v3: whole row; v8: only the text | ternary, or `wrap_rows` |
 | `{x \| html}` sharing a paragraph | block HTML replaces the whole paragraph | alone in its paragraph |
 | open/close in the same table column | column loop | `wrap_rows` (2+ cells per row) |

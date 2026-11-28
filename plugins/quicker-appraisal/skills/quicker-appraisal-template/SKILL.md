@@ -159,6 +159,7 @@ instead of writing the report by hand: `summary`, `decisions` (list), `unmatched
 | `strip_markup` `{markup, comments, highlight_on_tags}` | remove Word comments once their instructions are applied (and, if asked, leftover `[[...]]`) |
 | `wrap_tag` `{p, tag, open, close, nth?}` | existing template: put an existing tag - or a whole existing block, from its opener to its matching closer - inside a condition (lint `ungated-detail` writes these for you) |
 | `reanchor` `{}` | existing template whose block tags sit on lines of their own (lint `tag-only-line`): moves them into the neighbouring paragraphs - same printed text, no blank lines |
+| `relink_sublist` `{sub_num, main_num, level}` | sub-items ("10.1", "10.2") numbered by a list of their own (lint `detached-sublist`): moves them into the heading's list, same look - their number follows the heading when conditional sections before it are hidden |
 
 `wrap_block` accepts `"loop": false` / `true` to override loop detection (see step 4: pass `--catalog` and
 you rarely need it). `replace`, `insert` and `set_text` accept `"format": {"bold": false}` (also `italic`, `underline`). Use it
@@ -337,6 +338,11 @@ python3 $S/validate.py out/<name>_template.docx work/catalog.json work/ --report
   the same. Render one dataset with the old and the new template: `diff_renders.py old.docx new.docx
   --normalize` must say "identical text", and without `--normalize` the removed lines are the blank
   ones. The few tag lines it reports as kept are structural - say which, in one line.
+  **Section numbers that jump** ("10.4" then "12", lint `detached-sublist`): the sub-items of a section
+  are numbered by a separate list whose top number is fixed (often pushed by empty hidden numbered
+  paragraphs), so once a conditional section before it is hidden or shown, the heading renumbers and
+  its sub-items don't. `--fix-ops` writes `relink_sublist`; `python3 $S/numlib.py t.docx` shows what
+  Word will number. Measured on a real bank template: sub-items 10.x under heading 9 / 11 -> 9.x / 11.x.
 - **Partially tagged documents**: map only what is missing; keep existing tags unless they are wrong.
 - **Several documents**: build the catalog once, then outline -> plan -> apply -> validate per file.
 

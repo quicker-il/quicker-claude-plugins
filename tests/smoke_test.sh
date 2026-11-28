@@ -11,6 +11,8 @@ trap 'rm -rf "$W"' EXIT
 python3 "$S/build_catalog.py" "$ROOT/tests/fixtures/form.json" "$W/cat" >/dev/null
 python3 "$ROOT/tests/make_fixture_docx.py" "$W/template.docx"
 python3 "$ROOT/tests/test_apply.py" "$W/cat/catalog.json"
+# sub-items numbered by their own list (10.4 -> 12): numlib, lint detached-sublist, relink_sublist
+python3 "$ROOT/tests/test_numbering.py" "$W/cat/catalog.json"
 # form logic <-> template logic: lint checks, --fix-ops, template_fields.py
 python3 "$ROOT/tests/test_form_logic.py" "$W/logic"
 # quicker-appraisal-qa: blocking findings, hidden values, empty printed fields, 9.1, clean project

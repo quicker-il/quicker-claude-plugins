@@ -24,6 +24,7 @@ from collections import Counter
 
 sys.path.insert(0, os.path.dirname(__file__))
 from docxlib import Docx, collect, para_text, paragraph_drawings, is_tag_line  # noqa: E402
+import numlib  # noqa: E402
 
 FILTERS = {"date", "currency", "fixed", "list", "includes", "isEmpty", "stripTag", "html", "lower",
            "maxSize", "frame", "rounded", "align", "gap", "grid", "inc", "loopSep"}
@@ -412,6 +413,7 @@ class Lint:
                                      "paragraph (a condition goes on the heading, not here)")
         for fr in stack:
             self.add("error", "unclosed", fr["where"], fr["tag"], "opened and never closed")
+        self.check_numbering(doc, paras)
         self.check_options()
         unk = {m.group(1) for i in self.issues if i["code"] == "unknown-variable"
                for m in [re.match(r"(p\.ad\.\w+) is not", i["message"])] if m}
@@ -423,6 +425,33 @@ class Lint:
                      "template belongs to (whoami, list_custom_form_templates) before fixing tags or adding fields (match_form.py in the form skill finds the right form); "
                      "fixes that use this form's conditions would be wrong for the template's own form")
         return self.issues
+
+    def check_numbering(self, doc, paras):
+        """Sub-items numbered by a list of their own: their 'N.' never follows the heading above them."""
+        try:
+            groups = numlib.detached_sublists(doc)
+        except Exception:
+            return
+        body = numlib.body_paragraphs(doc.trees[numlib.DOCUMENT])
+        ids = {id(pi.el): pi.id for pi in paras}
+        for g in groups:
+            first = body[g["paras"][0]]
+            where = ids.get(id(first), f"#{g['paras'][0]}")
+            safe = not g["blockers"]
+            shows = g["shows"][0] + ".." + g["shows"][-1] if len(g["shows"]) > 1 else g["shows"][0]
+            self.add("warning", "detached-sublist", where, ", ".join(t for t in g["texts"][:3])[:80],
+                     f"sub-items show {shows} under heading {g['heading_label']} - they are numbered by their own list "
+                     f"(numId {g['sub_num']}), whose top counter is fixed"
+                     + (f" (pushed by {len(g['advancers'])} empty hidden numbered paragraphs)" if g["advancers"] else "")
+                     + ". When a conditional numbered section before the heading is hidden or shown the heading "
+                     "renumbers and the sub-items do not (10.4 -> 12). Fix: apply_plan op "
+                     f"{{\"op\": \"relink_sublist\", \"sub_num\": \"{g['sub_num']}\", \"main_num\": "
+                     f"\"{g['main_num']}\", \"level\": {g['level']}}}"
+                     + ("" if safe else " - NOT automatic: the sub-list also numbers visible headings; relink by hand"))
+            if safe:
+                self.fixes.append({"op": "relink_sublist", "sub_num": g["sub_num"], "main_num": g["main_num"],
+                                   "level": g["level"],
+                                   "note": f"מספור תתי-סעיפים ({shows}) צמוד למספר הסעיף {g['heading_label']}"})
 
     # ---------------- form logic vs template logic ----------------
     CONTEXT_FIELDS = {"referrer", "appraisalPurpose", "appraisalType", "propertyType", "propertyDestiny"}
