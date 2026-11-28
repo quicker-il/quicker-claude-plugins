@@ -101,6 +101,26 @@ def append_text_run(p, text):
     return r
 
 
+TRAILING_OPENERS_RE = re.compile(r"(?:\{\s*[#^][^{}]*\})+\s*$")
+LEADING_CLOSERS_RE = re.compile(r"^(?:\{\s*/[^{}]*\})+")
+
+
+def append_tags(p, seq):
+    """Append block tags at the end of paragraph p - but when p already ENDS with openers of blocks that
+    start after it (an already-tagged template: anchor placement), the closers of seq go BEFORE those
+    openers, or the nesting breaks ({/new} would close inside the next block)."""
+    text = para_text(p)
+    m = TRAILING_OPENERS_RE.search(text)
+    c = LEADING_CLOSERS_RE.match(seq)
+    norm = lambda t: re.sub(r"[\s{}#^/!()]", "", t)  # noqa: E731
+    if m and c and not ({norm(x) for x in re.findall(r"\{[^{}]*\}", m.group(0))} &
+                        {norm(x) for x in re.findall(r"\{[^{}]*\}", c.group(0))}):
+        replace_span(p, m.start(), m.start(), c.group(0))
+        seq = seq[c.end():]
+    if seq:
+        append_text_run(p, seq)
+
+
 def prepend_text_run(p, text):
     fr = first_run(p)
     model = _texty(p, last=False)
@@ -405,7 +425,7 @@ class Applier:
                 and not solo.search(para_text(X))
             y_ok = Y is not None and Y.tag == P and not has_direct_numbering(Y) and not solo.search(para_text(Y))
             if style == "anchor" and x_ok:
-                append_text_run(X, seq)
+                append_tags(X, seq)
                 continue
             loopish = any(op.get("loop", self.is_loop_expr(t)) for _, _, t, op in opens)
             if style == "anchor" and not closes and y_ok and not loopish:
@@ -551,7 +571,7 @@ class Applier:
                         if not placed:
                             line = line + O
                 if to_x:
-                    append_text_run(X, "".join(to_x))
+                    append_tags(X, "".join(to_x))
                 if y_start:
                     prepend_text_run(Y, "".join(y_start))
                 if y_end:

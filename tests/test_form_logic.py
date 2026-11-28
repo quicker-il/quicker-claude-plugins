@@ -126,6 +126,43 @@ def main():
                        capture_output=True, text=True, encoding="utf-8", env=ENV)
     if p.returncode != 2 or "STOP" not in p.stdout:
         fails.append(f"match_form did not STOP when only a foreign form is given:\n{p.stdout}")
+    # wrap_block on an already-tagged line that ends with the opener of the NEXT block: the new closer
+    # must go before that opener, or the nesting breaks
+    d5 = Document()
+    for text in ["כותרת", "מספר תיק: {p.ad.loanNumber}{#p.ad.reportKind == 'שומה מורחבת'}",
+                 "פרק מורחב{/p.ad.reportKind == 'שומה מורחבת'}"]:
+        d5.add_paragraph(text)
+    src5, out5, pl5 = (os.path.join(w, n) for n in ("tagged.docx", "tagged_out.docx", "tagged_plan.json"))
+    d5.save(src5)
+    json.dump({"ops": [{"op": "wrap_block", "from": "P0002", "to": "P0002", "open": "{#p.ad.loanNumber}",
+                        "close": "{/p.ad.loanNumber}"}]}, open(pl5, "w", encoding="utf-8"), ensure_ascii=False)
+    run(os.path.join(T, "apply_plan.py"), src5, pl5, out5, "--catalog", cat)
+    got5 = [p.text for p in Document(out5).paragraphs]
+    if got5[1] != "מספר תיק: {p.ad.loanNumber}{/p.ad.loanNumber}{#p.ad.reportKind == 'שומה מורחבת'}":
+        fails.append(f"closer not placed before the next block's opener: {got5[1]}")
+
+    # real_check.py: real-project data (two borrowers, a value outside the options, a review note)
+    tpl_rc = os.path.join(w, "rc.docx")
+    d4 = Document()
+    for text in ["קומה: {p.ad.floor}{#p.ad.floor == 'קרקע'}",
+                 "דירת קרקע.{/p.ad.floor == 'קרקע'}",
+                 "דירות: {p.ad.oldNotes}", "מספר תיק: {p.ad.loanNumber}",
+                 "לווים: {#p.ad.borrowers}{borrowerName}{#!_isLast}, {/!_isLast}{/p.ad.borrowers}",
+                 "תמונות:", "{p.ad.photos | maxSize:200:150}", "מספר שומה: {p.number}"]:
+        d4.add_paragraph(text)
+    d4.save(tpl_rc)
+    ad = {"floor": "קומה 4", "loanNumber": "⚠️ לבדיקה: חסר מספר תיק",
+          "borrowers": [{"borrowerName": "א"}, {"borrowerName": "ב"}]}
+    pr = {"number": 7, "street": "הרצל", "house": "1", "city": "חיפה", "customer": {"name": "לקוח"},
+          "assignUser": {"fullName": "שמאי"}}
+    adp, prp = os.path.join(w, "ad.json"), os.path.join(w, "pr.json")
+    json.dump(ad, open(adp, "w", encoding="utf-8"), ensure_ascii=False)
+    json.dump(pr, open(prp, "w", encoding="utf-8"), ensure_ascii=False)
+    out = run(os.path.join(T, "real_check.py"), tpl_rc, cat, os.path.join(w, "rc"), "--case", adp, prp)
+    for want, why in [("לבדיקה", "the review note in the data"), ("קומה 4", "the value outside the options"),
+                      ("דירות", "the label left without a value"), ("הופק ב-v3", "the render")]:
+        if want not in out:
+            fails.append(f"real_check.py did not report {why}:\n{out}")
     for f in fails:
         print("FAIL:", f)
     print("form logic <-> template:", "FAILED" if fails else "ok")

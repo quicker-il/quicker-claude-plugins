@@ -270,6 +270,26 @@ python3 $S/validate.py out/<name>_template.docx work/catalog.json work/ --report
   filter). The harness is stricter than production, which silently prints a failing tag empty.
 - A combination the five datasets miss (e.g. one specific checkbox off): copy `work/data/data_alt.json`,
   change the field, and pass it with `--data`.
+- **Then real projects** (whenever the connector is on the template's organization): sample data is
+  invented from the catalog; real data has what it can't - several borrowers, sparse forms, old option
+  text, AI Fill's "⚠️ לבדיקה" notes. Pick 3-6 recent projects of the form (`list_projects` by
+  appraisal type, completed first - they hold the most data; cover the template's branches: short /
+  extended, flat / house), save `get_project_additional_details` and `get_project` of each, and run
+  ```bash
+  python3 $S/real_check.py out/<name>_template.docx work/catalog.json work/           --case ad1.json pr1.json --case ad2.json pr2.json ... --md work/real_check.md
+  ```
+  Measured on a real office's bank templates: one of five real projects could not be produced at all on
+  v3 (two borrowers), which none of the sample datasets showed. Read its report:
+  - an engine error or leftovers on any project -> fix the template, as for a failed render;
+  - **labels without a value in most projects** -> the field is usually empty: wrap the line
+    (`wrap_block`), or tell the user the form field needs an AI Fill prompt (quicker-appraisal-form);
+  - **values that are not among the options** -> a `==` branch never fires for those reports: tell the
+    user (old option text, typos, a free value in a selectOther) - the fix is usually in the data or the
+    form, not the template;
+  - **review notes that reach the report** ("⚠️ לבדיקה ...", left by AI Fill or the office) -> a finding
+    for the user about their workflow, not a template bug: they print verbatim unless someone clears them.
+  The data and the renders are a client's: they stay in the work folder, the report keeps labels, option
+  texts and counts only, and you never attach the renders or quote values in chat.
 - Read the renders, not only the verdicts: `python3 $S/diff_renders.py work/render/v3_full.docx
   work/render/v3_empty.docx` (conditional sections appear/disappear as intended, nothing reads oddly like
   "גוש: , חלקה:", no runs of blank lines), or convert one to PDF. Any v3-vs-v8 difference that is not a v8-only feature is a

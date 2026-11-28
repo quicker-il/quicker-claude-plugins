@@ -343,6 +343,12 @@ When the office has no form of its own for this work, or asks for a separate one
   Entries marked `card:` / `row in` are card conditions: `update_row` on a field of the card.
 - **"מה חסר לנו בטופס" / "האם הטופס מתאים לתקן 19"**: steps 2-4 and a findings report; plan only if
   asked.
+- **"מה ממלאים ומה לא" / fields that stay empty**: the template skill's `real_check.py` (real projects
+  rendered through the office's templates) lists labels that print without a value in most projects and
+  choice values that are not among the options. A field empty in most projects either needs an AI Fill
+  prompt (where to find it), a better place in the form (the visit tab vs the desk), or nobody needs it -
+  ask before hiding. Values outside the options are old option texts or free values: add the option or
+  fix the data - a template branch on that field misses those reports.
 - **"תבדוק את הטופס" / "למה השדה הזה מופיע" / fixing conditions**: `audit_form.py ... --ops-out
   work/fix_ops.json` writes `update_field` ops for the fixes it can express; review each (the
   heuristics read labels), add "לא נבדק" options and question prompts where advised, then step 6.
