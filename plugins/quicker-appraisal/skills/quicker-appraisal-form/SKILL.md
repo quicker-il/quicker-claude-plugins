@@ -1,6 +1,6 @@
 ---
 name: quicker-appraisal-form
-description: Design, create and update an appraisal office's own form (טופס שומה מותאם) in Quicker through the connector - built from the office's own report formats and checked against Israeli appraisal standards (תקני שמאות 1.1, 2.1, 3.1, 4.2-8.1, 9.1, 17.1, 19, 20, 21.1, 22), the ethics regulations, bank practice (הוראה 451) and authority procedures (היטל השבחה, 197, הפקעות, רמ"י). Adds fields, options, sections, repeating groups, display conditions and AI Fill prompts; hides fields; copies a system form for the office; rolls a form back to an earlier version - always as a plan the user approves before anything changes. Use whenever a user wants to add or change fields in a Quicker form, build a form for a report type or a bank, align a form with a standard, asks "what is missing in our form", or after quicker-appraisal-template found report values with no matching field - even if they don't say "form". Requires the Quicker connector.
+description: Design, create and update an appraisal office's own form (טופס שומה מותאם) in Quicker through the connector - built from the office's own report formats and checked against Israeli appraisal standards (תקני שמאות 1.1, 2.1, 3.1, 4.2-8.1, 9.1, 17.1, 19, 20, 21.1, 22), the ethics regulations, bank practice (הוראה 451) and authority procedures (היטל השבחה, 197, הפקעות, רמ"י). Adds fields, options, sections, repeating groups, display conditions and AI Fill prompts; hides fields; copies a system form for the office; rolls a form back to an earlier version - always as a plan the user approves before anything changes. Use whenever a user wants to add or change fields in a Quicker form, build a form for a report type or a bank, align a form with a standard, asks "what is missing in our form", after quicker-appraisal-template found report values with no matching field, or when a Word template prints empty because its tags have no field in the form - even if they don't say "form". Requires the Quicker connector.
 ---
 
 # Quicker appraisal form builder
@@ -52,6 +52,11 @@ unless asked; show tables.
    map on "בתחום", not on "אינו בתחום" or "לא נבדק" - and checks from an outside source always offer
    "לא נבדק". A map upload under "לא נבדק" is the kind of thing that makes appraisers stop trusting a
    form.
+9. **Fields come from this office, never from another office's template.** Every office's form is its
+   own. Before a Word template drives any change, establish that it is this office's template for this
+   form (`whoami`, `match_form.py`): a template from another office "lacks" dozens of fields here for no
+   fault of the form, and copying them in plants a foreign form inside this one. What a matched
+   template lacks is a real gap - and even then map it to an existing field first (principle 3).
 
 **Quicker paths** (write Hebrew paths with ←):
 - the office's option lists (גורם מפנה, מטרת השומה, סוג נכס...): הגדרות ← אפשרויות בחירה ← אפשרויות
@@ -127,6 +132,24 @@ values or are date-driven (9.1). Check which form the template was mapped agains
 ```bash
 python3 $S/form_index.py form.json --check-tags work/plan.json   # every p.ad tag exists here? same form?
 ```
+**A finished template whose tags the form lacks** (the template skill's lint shows `unknown-variable`, or
+the user says "the template prints empty"). First make sure it is **this office's template for this form**
+(principle 9) - `python3 $S/match_form.py tpl.docx --forms <each of the office's forms> <the system form>`:
+every office builds its own form, so a template made by another office - or for another of this
+office's forms - lacks dozens of fields here for no fault of the form. `whoami` names the organization
+the connector acts for; tell the user which organization and form you checked and ask when the template's
+origin isn't certain. `template_fields.py` prints **STOP** when a large share of the template's fields is
+missing - then plan nothing until the user confirms. Then read the templates -
+```bash
+python3 $S/template_fields.py form.json tpl1.docx [tpl2.docx] --md work/template_fields.md --ops-out work/ops_draft.json
+```
+It lists every tag with no field (top level, inside existing groups, and whole missing groups), the type
+the template implies (`| date`, `| currency` + "מ\"ר" after it, `| maxSize` = image, compared with
+'text' = choice with those options, only tested = checkbox, a loop over bare names = group), the label
+when the tag follows "label:", where it is used, and **a similar existing field** - prefer mapping the
+template to that field over a duplicate (principle 3). `ops_draft.json` is a starting point: complete
+the options (only the ones the template tests are there), write labels where the tag sits inside a
+sentence, add AI Fill prompts, remove what maps to an existing field, then step 6.
 If it was mapped against the system form while the office works on its own form, the new fields go into
 the office's form, the template must be used with that form, and the follow-up
 `get_word_template_variables` uses the office form's id. After apply, hand back: the template skill
@@ -231,6 +254,14 @@ marks what the form already had. It writes `preview.md` (the Hebrew review table
 `payload.json` (`why` stripped) - pass the payload's `templateId`, `ops`, `note` to
 `plan_form_template_changes`.
 
+When the office's Word templates are at hand, check what the plan does to them:
+```bash
+python3 $S/template_fields.py form.json tpl.docx ... --impact work/ops.json --md work/template_impact.md
+```
+Each template line that prints a field getting a new condition (or hidden), and each branch on a choice
+field getting new options ("לא נבדק" needs its own sentence - it must not print as "לא נמצא"), goes into
+the findings and to the template skill in the same session.
+
 Read the plan reply (`references/form-tools.md` §5): any `rejected` op -> fix and plan again.
 `nothingToApply` -> tell the user the form already has it all.
 
@@ -327,7 +358,8 @@ When the office has no form of its own for this work, or asks for a separate one
 ## Reference files
 
 - `references/form-design.md` - the form model, field types, names, placement, options, groups,
-  conditions, AI Fill prompts, links to project columns, safe changes, limits. Read before writing ops.
+  conditions, AI Fill prompts, links to project columns, safe changes, limits, and ready recipes for
+  standard 9.1 areas, 8.1 approaches and comparables (§14). Read before writing ops.
 - `references/form-tools.md` - the exact tool contract: who sees what, op shapes, the plan reply,
   apply, versions/restore, error messages and what to do.
 - `references/standards.md` - the standards and regulations: what binds, the official list with

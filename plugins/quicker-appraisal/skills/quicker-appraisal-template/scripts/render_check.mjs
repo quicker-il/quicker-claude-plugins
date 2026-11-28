@@ -17,12 +17,13 @@
 //   * on engine v3 a multi-image value renders its first image only (Quicker's v3 code is not bundled).
 import fs from 'fs';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import { createRequire } from 'module';
 import JSZip from 'jszip';
 import { TemplateHandler, ScopeData } from 'easy-template-x';
 
 const require = createRequire(import.meta.url);
-const HERE = path.dirname(new URL(import.meta.url).pathname);
+const HERE = path.dirname(fileURLToPath(import.meta.url));   // fileURLToPath: on Windows .pathname is /C:/...
 const [, , tplPath, dataPath, outPath] = process.argv;
 if (!tplPath || !dataPath || !outPath) {
   console.error('usage: node render_check.mjs <template.docx> <data.json> <out.docx>');

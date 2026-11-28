@@ -11,6 +11,8 @@ trap 'rm -rf "$W"' EXIT
 python3 "$S/build_catalog.py" "$ROOT/tests/fixtures/form.json" "$W/cat" >/dev/null
 python3 "$ROOT/tests/make_fixture_docx.py" "$W/template.docx"
 python3 "$ROOT/tests/test_apply.py" "$W/cat/catalog.json"
+# form logic <-> template logic: lint checks, --fix-ops, template_fields.py
+python3 "$ROOT/tests/test_form_logic.py" "$W/logic"
 # lint + sample data + renders on v3 and v8 + v3/v8 diff, in one step (exit 0 = clean)
 python3 "$S/validate.py" "$W/template.docx" "$W/cat/catalog.json" "$W/val"
 

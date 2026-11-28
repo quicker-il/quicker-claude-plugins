@@ -16,6 +16,7 @@ says so. Write templates that are correct on both.
 8. Pitfalls (what the linter catches)
 9. Style conventions
 10. v3 vs v8 differences
+11. New standard, old projects
 
 ## 1. Tags
 
@@ -64,6 +65,13 @@ Wrap just the words that depend on the value, both tags in the same paragraph:
 In a **numbered** paragraph (`num` in the outline) or a **table cell**, use a ternary value tag instead
 (§10): `זהות מזמין השומה: {p.ad.appraisalOrdererName}{p.ad.appraisalOrderer ? ' - ' + p.ad.appraisalOrderer : ''}`.
 
+**An inline list inside a numbered paragraph or a cell** ("עבור ישראל, שרה ומשה"): no loop there (§8).
+Value tags only - the first item, then one ternary per further position, up to a fixed maximum (6 is
+plenty for borrowers/owners; list the cap under decisions). Verified on v3 and v8 for 0-6 items:
+```
+{p.ad.borrowers[0].borrowerName}{p.ad.borrowers.length > 1 ? (p.ad.borrowers.length == 2 ? ' ו' : ', ') + p.ad.borrowers[1].borrowerName : ''}{p.ad.borrowers.length > 2 ? (p.ad.borrowers.length == 3 ? ' ו' : ', ') + p.ad.borrowers[2].borrowerName : ''}...
+```
+
 ## 4. Conditional paragraphs and sections
 
 Measured on v3 and v8 (identical results) for a block of two paragraphs X1 X2 between "before" and
@@ -79,19 +87,48 @@ Measured on v3 and v8 (identical results) for a block of two paragraphs X1 X2 be
 | old templates: `{#c}X1` / `{/c}after` | after merges into X1's paragraph (its style leaks) | |
 
 So the only placement that never leaves an empty line is **anchor**: opener at the end of the
-paragraph before the block, closer at the end of the block's last paragraph. A tag-only line ("own
-line") is kept by the engine as an empty paragraph - unless production strips such paragraphs
-(open question, quicker-contract.md §8).
+paragraph before the block, closer at the end of the block's last paragraph. **Never put a block tag
+on a line of its own.** A tag-only line is kept by the engine as an empty paragraph - production too
+(confirmed November 2026: reports generated from own-line templates are full of blank lines - every
+hidden line leaves a hole, every shown block gets a blank line above and below). A typical bank report
+with own-line tags prints 150-300 empty paragraphs; anchored, the same report prints only the
+template's own spacer lines.
+
+Around **numbered paragraphs** (`num` in the outline - `w:numPr`) the engines differ, because v3 runs
+every block opened in a numbered paragraph on its *list strategy* (whole paragraphs repeated/removed)
+and v8 does so for loops only. Measured (`#` = numbered paragraph):
+
+| placement | v3 true / false | v8 true / false |
+|---|---|---|
+| `before{#c}` (plain) / `#X{/c}` | clean / clean | clean / clean |
+| `#N1{#c}` / `#X{/c}` (opener on a numbered paragraph outside the block) | clean / **N1 deleted** | clean / clean |
+| `#{#c}X{/c}` - the block wraps 1-2 whole numbered items, nothing else inside | clean / clean | clean / `#∅` (empty numbered line) |
+| `#{#c}X1` / `#X2` / `#X3{/c}` (3+ items) | **X2 duplicated** | clean / `#∅` |
+| `#{#c}H` / `X1` / `X2{/c}` (numbered heading + plain lines) | **scrambled** | clean / `#∅` |
+| `#text {#c}x{/c} text` (inline condition in a numbered item) | clean / **whole line deleted** | clean / clean |
+| `#text {#loop}x{/loop}` (inline loop in a numbered item) | **whole line repeated per item; with blocks nested inside: crash at 2+ items** | whole line repeated per item |
+| `#{#loop}X{/loop}`, 1-2 whole items | clean / clean | clean / clean |
 
 `wrap_block` does this for you. All block tags meet at *boundaries* between sibling elements; tags
 that meet at one boundary are written together (closers inner->outer, then openers outer->inner), so
 nesting is always right. At each boundary it uses the paragraph on the left (anchor). Fallbacks, with a
-warning in the report: nothing usable on the left (start of a cell/text box, right after a table, or
-a numbered paragraph when a block opens there) -> opener at the start of the first paragraph, or a
-tag-only line; a block ending with a table -> closer on its own line after the table. Verified: 32
-true/false combinations of five nested/adjacent blocks, with headings, numbered paragraphs and a table,
-always produce the right text on both engines. `"block_style": "own"` in the plan forces tag-only
-lines everywhere (the team's previous convention) - use it only if production strips empty paragraphs.
+warning in the report, when nothing usable is on the left (start of a cell/text box, right after a
+table, or a numbered paragraph when a block opens there):
+- the block is 1-2 whole numbered items with no other block inside -> tags inside them (row 3 above:
+  clean on production; after v8 a false condition leaves an empty numbered line - the report says so);
+- the next paragraph is an empty spacer -> the tags go on it (it prints as the blank line it was);
+- a condition whose first paragraph is plain -> opener at its start (one empty line when false);
+- otherwise a tag-only line (one empty line remains - e.g. a section that starts with a numbered
+  heading right after another numbered item, or a block that ends with a table followed by a
+  numbered paragraph).
+Verified: 32 true/false combinations of five nested/adjacent blocks, with headings, numbered paragraphs
+and a table, always produce the right text on both engines. `"block_style": "own"` (tag-only lines
+everywhere - the team's old convention) is kept only for compatibility; don't use it.
+
+**Existing templates with tag-only lines**: `{"op": "reanchor"}` (alone in a plan, or with other fixes)
+moves every tag-only line into the neighbouring paragraphs by the same rules. The printed text stays
+exactly the same - verified on two production bank templates (148 and ~170 tag lines) over random
+datasets on both engines: identical text, 150-300 fewer empty paragraphs per report.
 
 Two placements that cost an empty line, and how to avoid them:
 - **A block that ends right after a table** gets its closer on a line of its own (nothing to anchor on).
@@ -170,7 +207,9 @@ For a select with several options, one block per option value.
 | `{#group}` used as a condition / `{#!group}` | an empty array is truthy | `.length` / `!x.length` |
 | `[n]` / `.length` / a loop on an image field | one image = an object | `{p.ad.photos \| maxSize:w:h}`, condition `!(p.ad.photos \| isEmpty)` |
 | printing a checkbox / multi-select raw | prints `true` / `a,b` | condition / `\| list:', '` |
-| block opened in a numbered paragraph | v3 list strategy deletes/scrambles whole paragraphs | `wrap_block`, or a ternary |
+| block tag on a line of its own (`tag-only-line`) | the engine keeps the paragraph: an empty line in the report, two around every shown block | `wrap_block`; existing templates: `{"op": "reanchor"}` |
+| condition inside a numbered paragraph, not wrapping 1-2 whole items (`list-paragraph-block`, error) | v3: a false condition deletes the whole numbered line; longer blocks get scrambled | ternary value tag, or `wrap_block` |
+| loop inside a numbered paragraph with other text (`list-paragraph-loop`, error) | the whole numbered paragraph repeats per item; with nested blocks v3 crashes at 2+ items | inline name list -> indexed value tags (§3); otherwise loop whole paragraphs |
 | block inside a table cell | v3: whole row; v8: only the text | ternary, or `wrap_rows` |
 | `{x \| html}` sharing a paragraph | block HTML replaces the whole paragraph | alone in its paragraph |
 | open/close in the same table column | column loop | `wrap_rows` (2+ cells per row) |
@@ -192,7 +231,8 @@ For a select with several options, one block per option value.
 
 | situation | v3.2.1 (production) | v8 (branch) |
 |---|---|---|
-| block opened in a numbered paragraph (`w:numPr`) | list strategy: whole paragraphs repeated/removed, multi-paragraph blocks scrambled | content only |
+| block opened in a numbered paragraph (`w:numPr`) | list strategy for every block: whole paragraphs repeated/removed, 3+ paragraphs or mixed numbered/plain scrambled | list strategy for loops only; conditions work on content (a false condition wrapping a whole item leaves an empty numbered line) |
+| block tag on a line of its own | kept as an empty paragraph | kept as an empty paragraph |
 | block inside one table cell | whole row(s) | that text only |
 | picture placeholder (tag in alt text) | ignored - the template's picture prints | swapped / deleted when empty |
 | `{^x}`, `[% options %]` | not supported (`[% %]` breaks the tag) | supported |
@@ -200,3 +240,21 @@ For a select with several options, one block per option value.
 
 To compare engines on a template: `setup_render.sh v3` and `setup_render.sh v8`, render the same data
 with both, then `diff_renders.py`.
+
+## 11. New standard, old projects - print the new wording only when it was filled
+
+When the form gets fields for a new standard version (9.1 areas, 8.1 approaches - form-design.md §14 of
+the form skill), the template must keep printing old projects as they were. Branch on the **new field**,
+never on a date (dates reach the engine as timestamps; signing dates aren't in the data):
+```
+{#p.ad.apartmentArea91}שטח הדירה (תקן 9.1): כ-{p.ad.apartmentArea91 | currency} מ"ר ({p.ad.apartmentArea91Source}).{/p.ad.apartmentArea91}{#!p.ad.apartmentArea91}שטח ברוטו (תקן 9): כ-{p.ad.apartmentAreaGross | currency} מ"ר ({p.ad.apartmentAreaAuth}).{/!p.ad.apartmentArea91}
+```
+In a **numbered** paragraph (§10) the same choice is a ternary (no blocks):
+```
+{p.ad.apartmentArea91 ? 'שטח הדירה לפי תקן 9.1 הינו כ-' + (p.ad.apartmentArea91 | currency) + ' מ"ר' : 'שטח ברוטו (תקן 9) הינו כ-' + (p.ad.apartmentAreaGross | currency) + ' מ"ר'}
+```
+Balconies under 9.1 print next to the area, never inside it ("ובנוסף מרפסת שמש בשטח של כ-X מ"ר").
+Approaches (8.1) - one paragraph in the principles chapter, alone in its paragraph for the rich text:
+`{#p.ad.valuationApproaches.length}בשומה זו יושמה {p.ad.valuationApproaches | list:', '}.{/p.ad.valuationApproaches.length}`
+then `{p.ad.approachesReasoning | html}` in its own paragraph (wrap both with `wrap_block` on the
+reasoning field so nothing prints for old projects).

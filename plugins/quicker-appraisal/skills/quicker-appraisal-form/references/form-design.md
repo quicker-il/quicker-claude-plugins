@@ -18,6 +18,7 @@ checks them locally first.
 11. Changing what exists without breaking data or templates
 12. Limits
 13. One form, several report types
+14. Recipes - standard 9.1 areas, 8.1 approaches, comparables, fields a template needs
 
 ## 1. The model in five lines
 
@@ -411,3 +412,47 @@ solves.
    בשאר הפרויקטים הטופס לא משתנה" - and that the Word template for the new type needs its own
    sections (the template skill can wrap them in the same condition).
 
+
+## 14. Recipes
+
+Ready shapes for changes most offices need now. Always adapt the names to the form's own families
+(`form_index.py --find`) and check what the form already has - these are starting points, not ops to
+paste. Every recipe adds fields **next to** the old ones: old projects keep their data, and the Word
+template prints the new wording only when the new field is filled (template-syntax.md §11).
+
+**Standard 9.1 - apartment area (reports signed from 1.1.2027).** `standards.md` §5. Next to the
+existing area card (`apartmentAreaGross` / `squareMeter` / the source field):
+| name (adapt) | type | label | notes |
+|---|---|---|---|
+| `apartmentArea91` | currency, suffix מ"ר | שטח דירה (תקן 9.1) | explan: "קו חיצוני של קירות החוץ בעובי מלא; מרכז קיר משותף לדירה אחרת; מול שטח משותף - 10 ס"מ פנימה מפני הקיר. ממ"ד ומרפסת שירות סגורה בפנים; מרפסות שמש וגגות - לא, הם בנפרד" |
+| `apartmentArea91Source` | textSod | מקור נתון שטח הדירה | the standard asks for the source next to each figure; hierarchy: מפת מודד / מפרט לפי חוק המכר / שטח רשום רק בבית משותף שנרשם מ-1.1.2020 |
+| `sunBalconyArea` + `sunBalconyType` | currency מ"ר + selectOther (מרפסת שמש מקורה / מרפסת שמש לא מקורה / גג) | מרפסת / גג - שטח, סוג | reported separately (a group if the office reports several) |
+AI Fill: "מתוך מפת המודד או המפרט שצורפו - שטח הדירה לפי תקן 9.1 בלבד, ללא מרפסות שמש וגגות. אם צורף
+רק נסח - השאר ריק (שטח רשום אינו שטח 9.1 אלא בבית משותף שנרשם מ-2020)". Multi-level flats: the
+standard asks for the area per level - a group (level, area) when the office values such flats.
+The registered area stays as a control figure. Don't hide the old area fields - projects signed until
+31.12.2026 still use them.
+
+**Standard 8.1 - approaches and reasoning (in force since 1.10.2026).** 8.1 §5.2 makes it mandatory
+to state the approaches used, why, and why a customary approach was not used. A field "עקרונות" that
+lists considerations (location, condition, size) is **not** this item.
+| name | type | label | AI Fill |
+|---|---|---|---|
+| `valuationApproaches` | checkboxList: גישת ההשוואה / גישת היוון הכנסות / גישת העלות / גישת החילוץ (שיורית) | גישות השומה שיושמו | "אל תמלא - שיקול דעת של השמאי" |
+| `approachesReasoning` | richtext | נימוק בחירת הגישות (ומדוע לא יושמה גישה מקובלת אחרת) | "אל תמלא" |
+| `standardDeviations` (optional) | richtext | סטייה מהתקינה ונימוקה | "אל תמלא" |
+In the template they become one paragraph in "עקרונות, גורמים ושיקולים".
+
+**Comparables (1.1 §6.10, 2.1 §4.3-4.5)** - only when the office's report shows the table and wants it
+filled from Quicker (many keep it in Excel). One group `comparables`: date (`date`), address/details
+(`text`), area (currency מ"ר), price (currency), source (`textSod`), adjustment (`textPom`), adjusted price
+per m² (currency). 2.1: at least 3, within 2 years of the valuation date, total absolute adjustments
+≤ 35% - say it in the group's explan. AI Fill on the group: "שורה לכל עסקה מדוח העסקאות שצורף
+(תאריך, כתובת, שטח, מחיר, מקור). אל תמלא מקדמי התאמה ומחיר מתואם - שיקול דעת". The template prints a
+table row per comparable (`wrap_rows`); price per m² can be computed in the tag
+(`{price / area | currency}`).
+
+**Fields a template uses that the form lacks** (`template_fields.py`): names come from the template and
+stay (the tag is the contract), unless the server refuses them (a capital first letter) - then the tag
+changes too. The inferred type is a floor: a value printed with `₪` or `מ"ר` after it is `currency`
+even when the template forgot `| currency` (and the template gets the filter).
