@@ -146,6 +146,9 @@ def walk(schema):
                 continue
             if row.get("repeatable"):
                 yield from _walk_node(row, section, None, 0, True, None)
+            elif "fields" not in row and row.get("name"):
+                # a field placed directly in the section (older/hand-made schemas) - a row of its own
+                yield from _walk_node(row, section, None, 0, False, None)
             else:
                 for node in row.get("fields") or []:
                     yield from _walk_node(node, section, None, 0, False, row.get("if"))

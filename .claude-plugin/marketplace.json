@@ -9,7 +9,7 @@
     {
       "name": "quicker-appraisal",
       "source": "./plugins/quicker-appraisal",
-      "description": "Appraisal Word reports into Quicker templates, and the office's own appraisal form built from its reports and the appraisal standards. תבניות מסמכים וטופס שומה מותאם ב-Quicker."
+      "description": "Templates, the office's appraisal form, a pre-production check, standard 2.1 comparables, the visit and the 9.1 area, planning and rights drafts, and onboarding - for Israeli appraisers on Quicker. תבניות, טופס שומה, בקרה, השוואות, ביקור, תכנון וזכויות, קליטת משרד."
     }
   ]
 }

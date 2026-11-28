@@ -2,7 +2,7 @@
   "name": "quicker-appraisal",
   "displayName": "Quicker Appraisal",
   "version": "1.4.0",
-  "description": "Quicker appraisal skills: turn Israeli real-estate appraisal Word reports into Quicker document templates (variables from your live form, conditions, loops, images - linted and test-rendered), and build or update your office's own appraisal form from your report formats, checked against the Israeli appraisal standards - every form change planned, approved by you, and reversible. הופך דוחות שמאות לתבניות Quicker ובונה את טופס השומה של המשרד.",
+  "description": "Quicker appraisal skills for Israeli real-estate appraisers: Word report templates (linted, test-rendered, checked on real projects), the office's own appraisal form built from its reports and the standards, a pre-production quality check, standard 2.1 comparables, the visit checklist and the 9.1 apartment area, planning (6.1) and rights (7.1) drafts with sources, and onboarding an office with a readiness gate. תבניות, טופס שומה, בקרת איכות, השוואות, ביקור ותקן 9.1, מצב תכנוני וזכויות, קליטת משרד.",
   "author": {
     "name": "Quicker",
     "url": "https://app.quicker.co.il"
@@ -11,17 +11,24 @@
   "repository": "https://github.com/quicker-il/quicker-claude-plugins",
   "license": "Proprietary",
   "keywords": [
-    "quicker",
     "appraisal",
-    "real-estate",
-    "word",
+    "comparables",
     "docx",
+    "form",
+    "planning",
+    "quality-check",
+    "quicker",
+    "real-estate",
+    "standard-9.1",
+    "standards",
     "template",
+    "word",
+    "בקרת איכות",
+    "טופס שומה",
+    "עסקאות השוואה",
     "שמאות",
     "תבניות",
-    "תקני שמאות",
-    "form",
-    "טופס שומה",
-    "standards"
+    "תקן 9.1",
+    "תקני שמאות"
   ]
 }
