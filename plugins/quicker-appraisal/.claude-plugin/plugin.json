@@ -1,7 +1,7 @@
 {
   "name": "quicker-appraisal",
   "displayName": "Quicker Appraisal",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Quicker appraisal skills for Israeli real-estate appraisers: Word report templates (linted, test-rendered, checked on real projects), the office's own appraisal form built from its reports and the standards, a pre-production quality check, standard 2.1 comparables, the visit checklist and the 9.1 apartment area, planning (6.1) and rights (7.1) drafts with sources, and onboarding an office with a readiness gate. תבניות, טופס שומה, בקרת איכות, השוואות, ביקור ותקן 9.1, מצב תכנוני וזכויות, קליטת משרד.",
   "author": {
     "name": "Quicker",
