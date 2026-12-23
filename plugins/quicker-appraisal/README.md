@@ -50,10 +50,12 @@
 
 - הקבצים שהעלית נשארים בסביבת העבודה של Claude. התוסף לא שולח אותם לשום מקום.
 - התוסף עובד מול Quicker דרך הקונקטור, בהרשאות המשתמש שלך:
-  - **קורא** את מבנה טופסי השומה.
-  - **כותב** רק לטופסי השומה של המשרד, ורק אחרי אישור מפורש שלך בשיחה.
-  - הגרסה הקודמת של הטופס נשמרת, ואפשר לשחזר אותה.
-  - נתוני הפרויקטים לא נמחקים. שדה שמוציאים מהטופס מוסתר, והנתונים שבו נשמרים.
+  - **קורא** את מבנה טופסי השומה, ואת נתוני התיקים שעובדים עליהם או שבודקים עליהם תבנית.
+  - **כותב לטופסי השומה** של המשרד רק אחרי אישור מפורש שלך בשיחה. הגרסה הקודמת של הטופס נשמרת, ואפשר
+    לשחזר אותה.
+  - **כותב לתיק** רק כשמבקשים: תיקון שדה אחרי שאישרת את הערך, או שמירת סיכום ביקור. הכלים האלה כבויים
+    כברירת מחדל, ומנהל המשרד מחליט אם להפעיל אותם בהגדרות ה-MCP של Quicker.
+  - שינוי בטופס לא מוחק נתונים מהתיקים: שדה שמוציאים מהטופס מוסתר, והנתונים שבו נשמרים.
 - לבדיקת תבנית, הסקיל מתקין בסביבת הקוד מ-npm את מנוע התבניות ש-Quicker משתמש בו (`easy-template-x`,
   `angular-expressions`, `jszip`, בגרסאות נעולות), ומרנדר את התבנית על נתוני דמה. אם אין גישה ל-npm,
   הבדיקה חלקית, והסקיל אומר זאת במפורש.
@@ -86,9 +88,12 @@ Skills for Israeli real-estate appraisers on Quicker:
 office's settings, and the office must enable the form-editing tools in Quicker's MCP settings.
 
 **Data:** the plugin works through the connector with your own permissions:
-- It reads form structures.
-- It writes only to the office's own forms, and only after your explicit approval.
-- It never deletes project data, and the previous version of a form is always kept.
+- It reads form structures, and the data of the projects you work on or test a template with.
+- It writes to the office's own forms only after your explicit approval. The previous version of a form is
+  always kept.
+- It writes to a project only on request: a field, after you confirm its value, or a visit summary. The
+  tools for this are off by default; the office's manager decides whether to enable them.
+- Changing a form does not delete project data: a field taken off the form is hidden and its data is kept.
 
 Your files stay in Claude's code execution environment. To test-render templates, the skill installs
 pinned npm packages (`easy-template-x`, `angular-expressions`, `jszip`) in that environment. When npm
