@@ -37,7 +37,8 @@ from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from validate import native_path, run  # noqa: E402
+from setup_render import HarnessUnavailable, setup  # noqa: E402
+from validate import run  # noqa: E402
 
 SAMPLE_IMG = os.path.normpath(os.path.join(HERE, "..", "assets", "sample.png"))
 REVIEW_RE = re.compile(r"⚠️|⚠|לבדיקה\s*:|\bTODO\b|\?\?\?|XXX")
@@ -119,9 +120,10 @@ def main():
     os.makedirs(os.path.join(work, "real"), exist_ok=True)
     harness = {}
     for eng in ("v3", "v8"):
-        st = run(["bash", os.path.join(HERE, "setup_render.sh"), eng])
-        if st.returncode == 0:
-            harness[eng] = native_path(st.stdout.strip().splitlines()[-1])
+        try:
+            harness[eng] = setup(eng)
+        except HarnessUnavailable:
+            pass
     if not harness:
         sys.exit("render harness unavailable (node/npm) - run validate.py for the reason")
 
