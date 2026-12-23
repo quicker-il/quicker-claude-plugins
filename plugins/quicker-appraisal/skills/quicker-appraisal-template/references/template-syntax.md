@@ -239,7 +239,7 @@ For a select with several options, one block per option value.
 | `{^x}`, `[% options %]` | not supported (`[% %]` breaks the tag) | supported |
 | anchor blocks, `wrap_rows`, inline conditions in plain paragraphs, ternaries, images via `maxSize`/`grid` | same | same |
 
-To compare engines on a template: `setup_render.sh v3` and `setup_render.sh v8`, render the same data
+To compare engines on a template: `setup_render.py v3` and `setup_render.py v8`, render the same data
 with both, then `diff_renders.py`.
 
 ## 11. New standard, old projects - print the new wording only when it was filled

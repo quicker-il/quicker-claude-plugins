@@ -21,6 +21,8 @@ python3 "$ROOT/tests/test_qa.py" "$W/qa"
 python3 "$ROOT/tests/test_comparables.py" "$W/comp"
 python3 "$ROOT/tests/test_visit.py" "$W/visit"
 python3 "$ROOT/tests/test_planning.py" "$W/plan"
+# the render harness installs without bash (Windows: the WSL launcher, or none)
+python3 "$ROOT/tests/test_setup_render.py" "$W/setup"
 # lint + sample data + renders on v3 and v8 + v3/v8 diff, in one step (exit 0 = clean)
 python3 "$S/validate.py" "$W/template.docx" "$W/cat/catalog.json" "$W/val"
 

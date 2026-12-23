@@ -24,6 +24,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from diff_renders import lines as render_lines  # noqa: E402
+from setup_render import HarnessUnavailable, setup  # noqa: E402
 
 DATASETS = ["full", "alt", "empty", "mixed", "off"]
 DS_HE = {"full": "מלא (אפשרות ראשונה)", "alt": "מלא (אפשרות אחרונה)", "empty": "ריק", "mixed": "מעורב",
@@ -32,12 +33,6 @@ DS_HE = {"full": "מלא (אפשרות ראשונה)", "alt": "מלא (אפשר�
 
 def run(cmd, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", **kw)
-
-
-def native_path(p):
-    """setup_render.sh runs in bash: on Windows (Git Bash / MSYS) it prints /c/Users/... - node needs C:/Users/..."""
-    m = re.match(r"^/([a-zA-Z])/(.*)$", p)
-    return f"{m.group(1).upper()}:/{m.group(2)}" if os.name == "nt" and m else p
 
 
 def main():
@@ -76,12 +71,12 @@ def main():
     # 3. renders
     outs = {}
     for eng in engines:
-        st = run(["bash", os.path.join(HERE, "setup_render.sh"), eng])
-        if st.returncode != 0:
+        try:
+            harness = setup(eng)
+        except HarnessUnavailable as e:
             res["render_available"] = False
-            res["renders"][eng] = {"unavailable": (st.stderr or st.stdout).strip()[:300]}
+            res["renders"][eng] = {"unavailable": str(e)[:300]}
             continue
-        harness = native_path(st.stdout.strip().splitlines()[-1])
         res["renders"][eng] = {}
         for name, path in sets:
             out = os.path.join(work, "render", f"{eng}_{name}.docx")
